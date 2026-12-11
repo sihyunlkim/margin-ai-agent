@@ -1,0 +1,12 @@
+[project]
+name = "margin"
+version = "0.1.0"
+description = "만 2세반 담임 선생님의 아이별 하루 상태 장부 에이전트 (LangChain Deep Agents 해커톤)"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

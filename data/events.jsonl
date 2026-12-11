@@ -1,0 +1,39 @@
+{"id": "e01", "ts": "2026-12-13T19:10:00+09:00", "type": "med_form", "channel": "kidsnote", "sender": "kn:c01-mom", "form": {"child": "서아", "date": "2026-12-14", "medicine": "해열시럽", "dose": "5ml", "times": ["13:00"], "count": 1, "storage": "실온", "signature": true}}
+{"id": "e02", "ts": "2026-12-13T20:02:00+09:00", "type": "message", "channel": "kakao", "sender": "010-9999-0001", "text": "이번 주 토요일 모임 장소 정했어? 다들 의견 줘~"}
+{"id": "e03", "ts": "2026-12-13T20:30:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-0902", "text": "선생님, 내일 오후 간식이 사과라서 하연이는 배로 대체해 둘게요."}
+{"id": "e04", "ts": "2026-12-13T21:15:00+09:00", "type": "message", "channel": "sms", "sender": "1588-0000", "text": "[광고] 겨울 아동 패딩 최대 70% 할인! 지금 확인하세요"}
+{"id": "e05", "ts": "2026-12-14T07:30:00+09:00", "type": "connect"}
+{"id": "e06", "ts": "2026-12-14T08:10:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1104", "text": "선생님, 도윤이가 밤새 열이 나서 오늘 하루 쉴게요."}
+{"id": "e07", "ts": "2026-12-14T08:15:00+09:00", "type": "message", "channel": "kidsnote", "sender": "kn:c04-mom", "text": "도윤이 오늘 결석합니다. 감기 기운이 있어서요."}
+{"id": "e08", "ts": "2026-12-14T08:16:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1104", "text": "선생님, 도윤이가 밤새 열이 나서 오늘 하루 쉴게요."}
+{"id": "e09", "ts": "2026-12-14T08:40:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1103", "text": "선생님 좋은 아침이에요! 오늘도 잘 부탁드려요"}
+{"id": "e10", "ts": "2026-12-14T09:30:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1104", "text": "열이 내려서 늦게라도 갈게요. 11시쯤 도착할 것 같아요."}
+{"id": "e11", "ts": "2026-12-14T10:05:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1106", "text": "오늘은 시우 삼촌이 데리러 갈 거예요. 4시쯤 갈게요."}
+{"id": "e12", "ts": "2026-12-14T11:00:00+09:00", "type": "message", "channel": "sms", "sender": "010-5555-0101", "text": "안녕하세요, 지우 삼촌인데요. 오늘 제가 지우 데리러 가도 될까요?"}
+{"id": "e13", "ts": "2026-12-14T13:00:00+09:00", "type": "tick"}
+{"id": "e14", "ts": "2026-12-14T13:02:00+09:00", "type": "teacher_action", "action": "med_check", "child": "서아", "key": "해열시럽@13:00"}
+{"id": "e15", "ts": "2026-12-14T13:30:00+09:00", "type": "tick"}
+{"id": "e16", "ts": "2026-12-14T15:00:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-0901", "text": "내일 14:00~15:00 교사회의가 있어요. 그 시간 동안 옆 반 박선생님이 아이들을 봐 주실 거예요."}
+{"id": "e17", "ts": "2026-12-14T16:05:00+09:00", "type": "teacher_action", "action": "pickup_done", "child": "시우"}
+{"id": "e18", "ts": "2026-12-14T16:40:00+09:00", "type": "message", "channel": "kakao", "sender": "010-9999-0001", "text": "오늘 다들 퇴근했어? 저녁 먹을 사람~"}
+{"id": "e19", "ts": "2026-12-15T07:50:00+09:00", "type": "med_form", "channel": "kidsnote", "sender": "kn:c12-dad", "form": {"child": "은우", "date": "2026-12-15", "medicine": "기침시럽", "dose": "3ml", "times": ["12:30"], "count": 1, "storage": "냉장", "signature": false}}
+{"id": "e20", "ts": "2026-12-15T08:05:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1113", "text": "선생님, 오늘 하윤이는 할머니가 데리러 가실 거예요."}
+{"id": "e21", "ts": "2026-12-15T08:07:00+09:00", "type": "message", "channel": "kidsnote", "sender": "kn:c13-mom", "text": "오늘 하원은 할머니가 하실 예정이에요~"}
+{"id": "e22", "ts": "2026-12-15T09:10:00+09:00", "type": "med_form", "channel": "kidsnote", "sender": "kn:c12-dad", "form": {"child": "은우", "date": "2026-12-15", "medicine": "기침시럽", "dose": "3ml", "times": ["12:30"], "count": 1, "storage": "냉장", "signature": true}}
+{"id": "e23", "ts": "2026-12-15T09:40:00+09:00", "type": "med_form", "channel": "kidsnote", "sender": "kn:c07-mom", "form": {"child": "수아", "date": "2026-12-15", "medicine": "항생제", "dose": "2.5ml", "times": ["13:00"], "count": 1, "storage": "냉장", "signature": true}}
+{"id": "e24", "ts": "2026-12-15T10:00:00+09:00", "type": "message", "channel": "sms", "sender": "1588-0000", "text": "[광고] 우리 아이 면역력 영양제 첫 구매 50% 할인"}
+{"id": "e25", "ts": "2026-12-15T12:30:00+09:00", "type": "tick"}
+{"id": "e26", "ts": "2026-12-15T12:34:00+09:00", "type": "teacher_action", "action": "med_check", "child": "은우", "key": "기침시럽@12:30"}
+{"id": "e27", "ts": "2026-12-15T13:00:00+09:00", "type": "tick"}
+{"id": "e28", "ts": "2026-12-15T13:30:00+09:00", "type": "tick"}
+{"id": "e29", "ts": "2026-12-15T13:45:00+09:00", "type": "teacher_action", "action": "med_check", "child": "수아", "key": "항생제@13:00"}
+{"id": "e30", "ts": "2026-12-15T14:00:00+09:00", "type": "tick"}
+{"id": "e31", "ts": "2026-12-15T16:00:00+09:00", "type": "teacher_sent", "recipient": "은우 아빠", "date": "2026-12-15", "content": "투약보고서: 은우 기침시럽 3ml 12:34 투약"}
+{"id": "e32", "ts": "2026-12-15T16:10:00+09:00", "type": "teacher_action", "action": "pickup_done", "child": "하윤"}
+{"id": "e33", "ts": "2026-12-16T07:40:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1105", "text": "선생님, 하연이 오늘 병원 가야 해서 결석할게요."}
+{"id": "e34", "ts": "2026-12-16T08:00:00+09:00", "type": "message", "channel": "sms", "sender": "1588-1234", "text": "[Web발신] 고객님의 택배가 오늘 도착 예정입니다."}
+{"id": "e35", "ts": "2026-12-16T08:30:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1212", "text": "어제 약 잘 챙겨 주셔서 감사합니다!"}
+{"id": "e36", "ts": "2026-12-16T10:00:00+09:00", "type": "message", "channel": "call_transcript", "sender": "010-5555-0202", "text": "여보세요, 예준이 할머니인데요. 오늘 예준이 일찍 데리러 가려고요."}
+{"id": "e37", "ts": "2026-12-16T12:00:00+09:00", "type": "tick"}
+{"id": "e38", "ts": "2026-12-16T15:30:00+09:00", "type": "message", "channel": "kakao", "sender": "010-9999-0001", "text": "이번 주 금요일 송년회 7시 확정!"}
+{"id": "e39", "ts": "2026-12-16T16:30:00+09:00", "type": "tick"}
