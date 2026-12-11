@@ -26,13 +26,23 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from .drafts import KINDS, Drafter, NotApproved, Outbox
+from .drafts import KINDS, Drafter, NotApproved, Outbox, refusal_reason
 from .guards import guard_change
 from .interpret import MessageInterpreter
 from .pipeline import ALERT, PENDING, RECORD, SILENCE, Outcome, draft_outcome, ledger_outcome
 from .store import ITEMS, STATUSES, EvidenceError, Store
 
 ANALYST_NAME = "correction-analyst"
+
+# 가드 코드 → 코드가 정해 둔 후속 초안 종류
+GUARD_FOLLOWUP = {"med_unsigned_held": "의뢰서_요청", "allergy_unverified_held": "원재료_확인"}
+
+
+def refused_outcome(ev: dict, refused: dict, ledger_id: int | None) -> Outcome:
+    """'거절한 건을 다시 묻지 않음' 침묵. LLM 경로와 무관하게 같은 문장·같은 코드."""
+    return Outcome(ev["id"], ev["ts"], SILENCE, "refused_before", f"다시 묻지 않음: {refusal_reason(refused)}",
+                   refused.get("child_id"), refused.get("date"), None, ledger_id or refused.get("ledger_id"),
+                   {"refused_draft_id": refused["id"], "kind": refused["kind"]})
 
 
 # ---------------------------------------------------------------------- 정정 분석가 출력
@@ -82,7 +92,9 @@ MAIN_PROMPT = """너는 Margin이다. 어린이집 만 2세반 담임 선생님 
    - allergy_unverified_held: 조리실에 draft_message(kind="원재료_확인")
 7. 초안이 만들어지면(result=drafted) send_message(draft_id)를 하나씩 부른다. 선생님 승인 전에는 실행되지 않는다.
    skipped_refused_before면 선생님이 이미 거절한 건이니 다시 묻지 않는다.
+   update_ledger 결과에 refused_before가 있으면 그 초안은 만들지 않는다 (코드가 이미 '다시 묻지 않음'을 기록했다).
 
+선생님에게 보이는 문장(why, facts, 마지막 요약)에는 내부 이름과 번호(ledger_id, draft_id, 이벤트 id)를 쓰지 않는다.
 하지 않는 일: 승인 없이 보내지 않는다. 알레르기를 추측하지 않는다. 거절한 건을 다시 묻지 않는다.
 서명된 투약의뢰서 없이 투약을 확정하지 않는다. 장부와 초안에는 원문에 있는 사실만 쓴다.
 끝나면 한두 문장으로 무엇을 했는지, 또는 왜 침묵했는지 적는다."""
@@ -100,7 +112,10 @@ ANALYST_PROMPT = """너는 정정 분석가(correction-analyst)다. 새 메시�
      투약은 도착 예정 시각이 투약 시각보다 늦으면 reconfirm하고 unclear_points에 적는다.
    - 영향이 없으면 keep.
 5. evidence_quote는 새 메시지 원문에서 글자 그대로, prior_quote는 이전 결정의 근거 원문 그대로 옮긴다.
-6. 원문만으로 판단이 안 되면 추측하지 말고 unclear_points에 적는다."""
+6. 원문만으로 판단이 안 되면 추측하지 말고 unclear_points에 적는다.
+7. reason은 선생님이 그대로 읽는 문장이다. 쉬운 한국어 한두 문장으로 쓰고 내부 이름과 번호
+   (sent_snapshots, ledger_id, draft_id, 이벤트 id e10 같은 것)는 쓰지 않는다. 시각과 사람으로 말한다
+   (예: "08:20에 조리실에 취소를 이미 보냈으므로"). 근거는 evidence_quote, prior_quote에 따로 적는다."""
 
 
 # ---------------------------------------------------------------------- 실행 상태
@@ -201,8 +216,18 @@ def make_agent_tools(store: Store, session: Session, interpreter: MessageInterpr
         ch = {**flags, "item": item, "quote": evidence_quote}
         session.outcomes.append(ledger_outcome(store, ev["id"], session.now, ch, res, ALERT, session.sender,
                                                g.code, g.reason, cascade_why=(why or "연쇄") if cascade else None))
-        return _j({"result": res["result"], "ledger_id": res["ledger_id"], "row": res["after"],
-                   "before": res["before"], "guard": g.code, "cascade": cascade})
+        out = {"result": res["result"], "ledger_id": res["ledger_id"], "row": res["after"],
+               "before": res["before"], "guard": g.code, "cascade": cascade}
+        # 가드가 보류시킨 일의 후속 초안(의뢰서 요청·원재료 확인)을 선생님이 이미 거절했으면,
+        # LLM이 draft_message를 부르든 안 부르든 코드가 '다시 묻지 않음' 침묵을 남긴다 (하지 않는 일).
+        follow = GUARD_FOLLOWUP.get(g.code or "")
+        if follow and res["result"] != "no_change":
+            r = drafter.refused(kind=follow, ledger_id=res["ledger_id"])
+            if r:
+                session.outcomes.append(refused_outcome(ev, r, res["ledger_id"]))
+                out["refused_before"] = {"kind": follow, "reason": refusal_reason(r),
+                                         "instruction": "선생님이 이미 거절한 건이다. 초안을 만들지 말고 다시 묻지 않는다."}
+        return _j(out)
 
     def draft_message(recipient: str, kind: str, facts: str, child: str | None = None, date: str | None = None,
                       ledger_id: int | None = None, apply_status: str | None = None) -> str:
@@ -212,7 +237,14 @@ def make_agent_tools(store: Store, session: Session, interpreter: MessageInterpr
         d = drafter.draft(recipient=recipient, kind=kind, facts=facts, child=child, date=date, ledger_id=ledger_id,
                           apply_status=apply_status, event_id=session.event["id"], at=session.now,
                           given_at=session.now)
-        session.outcomes.append(draft_outcome(session.event, d))
+        already = d["result"] == "skipped_refused_before" and any(
+            o.reason_code == "refused_before" and o.details.get("refused_draft_id") == d["refused_draft_id"]
+            for o in session.outcomes)
+        if not already:   # update_ledger가 이미 같은 거절을 기록했으면 한 번만
+            o = draft_outcome(session.event, d)
+            if d["result"] == "skipped_refused_before":
+                o = refused_outcome(session.event, store.draft(d["refused_draft_id"]), ledger_id)
+            session.outcomes.append(o)
         return _j(d)
 
     def send_message(draft_id: int) -> str:
@@ -313,7 +345,7 @@ class AgentRunner:
     def _config(self, thread: str, ev: dict) -> dict:
         # max_concurrency=1: 병렬 도구 호출도 순서대로 실행 → 장부 쓰기와 결정 기록 순서가 재현 가능
         return {"configurable": {"thread_id": thread}, "recursion_limit": self.recursion_limit, "max_concurrency": 1,
-                "run_name": f"margin:{ev['type']}:{ev['id']}", "tags": ["margin", ev["type"]],
+                "run_name": f"margin-agent:{ev['id']}", "tags": ["margin", "agent", ev["type"]],
                 "metadata": {"event_id": ev["id"], "thread": thread, "ts": ev["ts"],
                              "sender": self.session.sender}}
 

@@ -66,7 +66,9 @@ def make_pipeline(store: Store, interpretations: str | Path, agent: str = "offli
         from margin import models
         from margin.drafts import llm_writer
         if not models.has_api_key():
-            raise SystemExit("--agent live 에는 ANTHROPIC_API_KEY 가 필요합니다")
+            raise SystemExit("--agent live 에는 ANTHROPIC_API_KEY 환경 변수가 필요합니다. "
+                             "(`ant auth login` 로그인은 langchain-anthropic이 읽지 않습니다. "
+                             "console.anthropic.com 에서 키를 만들어 export ANTHROPIC_API_KEY=... 로 넣어 주세요)")
         interp = MessageInterpreter.from_file(interpretations,
                                               llm=MessageInterpreter.structured_llm(models.high_model()))
         runner = AgentRunner(store, main_model=models.high_model(), analyst_model=models.high_model(),
@@ -78,9 +80,19 @@ def make_pipeline(store: Store, interpretations: str | Path, agent: str = "offli
 
 def run(events: list[dict], *, reference: str | Path, interpretations: str | Path, db: str = ":memory:",
         out=sys.stdout, quiet: bool = False, agent: str = "offline"):
+    from margin import tracing
     store = Store(db)
     store.load_reference(reference)
     pipe = make_pipeline(store, interpretations, agent)
+    if tracing.status():
+        print(tracing.status(), file=out)
+    try:
+        return _run(pipe, store, events, out, quiet)
+    finally:
+        tracing.flush()   # 짧게 끝나는 CLI: 남은 LangSmith 추적을 보내고 끝낸다
+
+
+def _run(pipe, store, events, out, quiet):
     all_outs = []
     day = last_ev = None
     for ev in events:
@@ -105,7 +117,8 @@ def run(events: list[dict], *, reference: str | Path, interpretations: str | Pat
           + f" (이벤트 {len(events)}개)", file=out)
     waiting = store.drafts(status="초안")
     if waiting:
-        print("승인 대기 초안: " + " / ".join(f"{d['recipient']}·{d['kind']}" for d in waiting), file=out)
+        print("승인 대기 초안: " + " / ".join(f"{d['recipient']}·{d['kind'].replace('_', ' ')}" for d in waiting),
+              file=out)
     return store, all_outs
 
 

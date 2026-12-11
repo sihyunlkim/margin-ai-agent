@@ -1,6 +1,6 @@
 [project]
 name = "margin"
-version = "0.2.0"
+version = "0.3.0"
 description = "만 2세반 담임 선생님의 아이별 하루 상태 장부 에이전트 (LangChain Deep Agents 해커톤)"
 requires-python = ">=3.11"
 dependencies = [
@@ -9,6 +9,7 @@ dependencies = [
     "langchain-anthropic>=1.9",
     "langgraph>=1.3",
     "pydantic>=2",
+    "langsmith>=0.4",
 ]
 
 [project.optional-dependencies]
