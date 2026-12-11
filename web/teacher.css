@@ -5,6 +5,7 @@
 :root {
   --bg: #f2f2f7;
   --card: #ffffff;
+  --edge: transparent;
   --label: #000000;
   --label-2: rgba(60, 60, 67, .62);
   --label-3: rgba(60, 60, 67, .32);
@@ -19,9 +20,10 @@
   --teal: #30b0c7;
   --pink: #ff2d55;
   --ink: #1c2740;
-  --highlight: #ffe15a;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "IBM Plex Sans KR", "Noto Sans KR", system-ui, sans-serif;
-  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Apple SD Gothic Neo", "IBM Plex Sans KR", system-ui, sans-serif;
+  --highlight: #ffcc00;
+  --sun-soft: #fff7d1; --coral-soft: #ffeceb; --lav-soft: #eeeefc; --mint-soft: #e6f7ea; --sky-soft: #e5f1ff;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
   --top: env(safe-area-inset-top, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
   --spring: cubic-bezier(.32, .72, 0, 1);
@@ -380,3 +382,12 @@ button.rem-main:active { opacity: .55; }
   .hud svg path { stroke-dashoffset: 0; }
 }
 .edit-sheet .danger { background: var(--card); color: var(--red); font-weight: 400; height: 46px; border-radius: 12px; }
+
+/* ── 아이폰 색 그대로. 카드만 조금 더 둥글게 ── */
+.group, .stats, .day { border-radius: 14px; }
+.decision { border-radius: 14px; }
+.decision .msg { background: var(--bg); }
+.stat strong { font-weight: 700; }
+.ico { border-radius: 10px; }
+.cell.conflict { background: var(--coral-soft); }
+.day-head h2 { font-weight: 700; font-size: 22px; letter-spacing: -0.01em; }
