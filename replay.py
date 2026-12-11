@@ -6,6 +6,12 @@
     python replay.py --inject "010-0000-1101: 오늘 서아 쉬어요" --at 2026-12-15T08:00
     python replay.py --inject "시우 엄마: 선생님 감사해요"       # 연락처 이름도 발신자로 쓸 수 있음
     python replay.py --db margin.db                   # 장부를 파일로 남김
+    python replay.py --agent live                     # Claude로 실제 실행 (ANTHROPIC_API_KEY 필요)
+    python replay.py --agent none                     # 에이전트 없이 1단계 코드 경로만
+
+--agent offline(기본): 같은 Deep Agent 그래프를 오프라인 정책 모델로 돌린다 (API 키 불필요, 결정론적).
+--agent live: 메인 에이전트·정정 분석가·해석기 = Claude Opus 5.5, 문장 다듬기 = Claude Haiku 5.5.
+LangSmith 추적: LANGSMITH_TRACING=true LANGSMITH_API_KEY=... [LANGSMITH_PROJECT=margin]
 """
 from __future__ import annotations
 
@@ -15,7 +21,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from margin import Pipeline, RecordedInterpreter, Store
+from margin import MessageInterpreter, Pipeline, Store
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data"
@@ -47,13 +53,36 @@ def build(events: list[dict], injects: list[str], at: str | None) -> list[dict]:
     return sorted(events + extra, key=lambda e: e["ts"])
 
 
+def make_pipeline(store: Store, interpretations: str | Path, agent: str = "offline") -> Pipeline:
+    if agent == "none":
+        return Pipeline(store, MessageInterpreter.from_file(interpretations))
+    from margin.agent import AgentRunner
+    if agent == "offline":
+        from margin.offline import offline_models
+        main, analyst = offline_models()
+        interp = MessageInterpreter.from_file(interpretations)
+        runner = AgentRunner(store, main_model=main, analyst_model=analyst, interpreter=interp)
+    elif agent == "live":
+        from margin import models
+        from margin.drafts import llm_writer
+        if not models.has_api_key():
+            raise SystemExit("--agent live 에는 ANTHROPIC_API_KEY 가 필요합니다")
+        interp = MessageInterpreter.from_file(interpretations,
+                                              llm=MessageInterpreter.structured_llm(models.high_model()))
+        runner = AgentRunner(store, main_model=models.high_model(), analyst_model=models.high_model(),
+                             interpreter=interp, writer=llm_writer(models.low_model()))
+    else:
+        raise SystemExit(f"알 수 없는 --agent: {agent}")
+    return Pipeline(store, interp, agent=runner)
+
+
 def run(events: list[dict], *, reference: str | Path, interpretations: str | Path, db: str = ":memory:",
-        out=sys.stdout, quiet: bool = False):
+        out=sys.stdout, quiet: bool = False, agent: str = "offline"):
     store = Store(db)
     store.load_reference(reference)
-    pipe = Pipeline(store, RecordedInterpreter.from_file(interpretations))
+    pipe = make_pipeline(store, interpretations, agent)
     all_outs = []
-    day = None
+    day = last_ev = None
     for ev in events:
         outs = pipe.process(ev)
         all_outs += outs
@@ -64,12 +93,19 @@ def run(events: list[dict], *, reference: str | Path, interpretations: str | Pat
                 day = ev["ts"][:10]
                 print(f"\n── {day} ──", file=out)
             src = store.read_message(ev["id"])["text"] or ev["type"]
-            print(f"{ev['ts'][11:16]} [{TAGS.get(o.action, o.action)}] {o.reason}", file=out)
-            if o.action in ("alert", "pending") and ev["type"] in ("message", "med_form"):
+            if ev["id"] != last_ev and ev["type"] in ("message", "med_form") and not quiet:
+                print(f"{ev['ts'][11:16]} ▸ {ev['id']} {ev.get('sender')}: {src[:70]}", file=out)
+            last_ev = ev["id"]
+            mark = " ↳" if o.reason_code == "cascade_change" or (o.details or {}).get("cascade") else ""
+            print(f"{ev['ts'][11:16]} [{TAGS.get(o.action, o.action)}]{mark} {o.reason}", file=out)
+            if quiet and o.action in ("alert", "pending") and ev["type"] in ("message", "med_form"):
                 print(f"        ↳ {ev['id']} {ev.get('sender')}: {src[:70]}", file=out)
     counts = Counter(o.action for o in all_outs)
     print("\n요약: " + ", ".join(f"{TAGS.get(k, k)} {v}" for k, v in counts.most_common())
           + f" (이벤트 {len(events)}개)", file=out)
+    waiting = store.drafts(status="초안")
+    if waiting:
+        print("승인 대기 초안: " + " / ".join(f"{d['recipient']}·{d['kind']}" for d in waiting), file=out)
     return store, all_outs
 
 
@@ -83,11 +119,13 @@ def main(argv=None):
                    help="이벤트 하나를 같은 파이프라인으로 끼워 넣는다 (여러 번 가능)")
     p.add_argument("--at", help="끼워 넣을 시각 (예: 2026-12-15T08:00). 기본: 마지막 이벤트 시각")
     p.add_argument("--quiet", action="store_true", help="알림만 출력")
+    p.add_argument("--agent", choices=["offline", "live", "none"], default="offline",
+                   help="offline: 오프라인 정책 모델(기본) · live: Claude · none: 에이전트 없이 코드 경로")
     a = p.parse_args(argv)
     if a.db != ":memory:" and Path(a.db).exists():
         Path(a.db).unlink()  # 재생은 항상 빈 장부에서 시작 (재현성)
     events = build(load_events(a.events), a.inject, a.at)
-    run(events, reference=a.reference, interpretations=a.interpretations, db=a.db, quiet=a.quiet)
+    run(events, reference=a.reference, interpretations=a.interpretations, db=a.db, quiet=a.quiet, agent=a.agent)
 
 
 if __name__ == "__main__":

@@ -5,8 +5,9 @@
 질문은 하나다: "이 이벤트 때문에 장부가 바뀌나?"
 모든 결과(알림, 침묵, 보류, 기준선 기록)는 decisions 테이블에 이유와 함께 남는다.
 
-1단계에서 메시지 '해석'은 녹화본(interpretations.json)에서 읽는다.
-2단계에서는 같은 자리에 Deep Agent의 interpret_message 도구가 들어간다 (Interpreter 프로토콜).
+2단계: 연결 후 관계자 메시지는 코드 필터(관계자, 중복)를 지나면 Deep Agent(margin.agent)가 깨어나 처리한다.
+에이전트가 없으면(또는 연결 전 기준 이력이면) 해석기 + 코드 반영 경로를 쓴다.
+선생님 결정(teacher_decision)은 승인 대기 중인 초안을 승인/거절하고, 에이전트를 이어서 실행한다.
 """
 from __future__ import annotations
 
@@ -16,6 +17,8 @@ from pathlib import Path
 from typing import Protocol
 
 from . import rules
+from .drafts import Drafter, NotApproved, Outbox
+from .guards import guard_change
 from .store import CLASS_CHILD, EvidenceError, Store
 
 ALERT, SILENCE, BASELINE, RECORD, PENDING = "alert", "silence", "baseline", "record", "pending"
@@ -59,10 +62,81 @@ def _kdate(ts: str) -> str:
     return ts[:10]
 
 
+def label(store: Store, row: dict) -> str:
+    if row["child_id"] == CLASS_CHILD:
+        name = "반 전체"
+    else:
+        ch = store.child(row["child_id"])
+        name = ch["name"] if ch else row["child_id"]
+    return f"{name} {row['date'][5:]} {row['item']}"
+
+
+def ledger_outcome(store: Store, event_id: str, ts: str, ch: dict, res: dict, mode: str, sender: str | None,
+                   guard_code: str | None = None, guard_reason: str | None = None,
+                   cascade_why: str | None = None) -> Outcome:
+    """update_ledger 결과 → 알림/침묵 결정. 코드 경로와 에이전트 도구가 같이 쓴다."""
+    row = res["after"]
+    where = (row["child_id"], row["date"], row["item"], res["ledger_id"])
+    before = res["before"] or {}
+    details = {"content": row["content"], "status": row["status"], "quote": ch.get("quote"),
+               "before": before.get("content"), "before_status": before.get("status"), "from": sender}
+    if cascade_why:
+        details["cascade"] = cascade_why
+    lb = label(store, row)
+    if res["result"] == "no_change":
+        return Outcome(event_id, ts, SILENCE, "ledger_unchanged", f"장부 변화 없음: {lb} 이미 '{row['content']}'",
+                       *where, details)
+    if mode == BASELINE:
+        return Outcome(event_id, ts, BASELINE, "baseline_ingested",
+                       f"연결 전 이력 기준선 반영(알림 없음): {lb} {row['content']}", *where, details)
+    if res["result"] == "reconfirm_required":
+        if before.get("status") == "취소됨":
+            why = f"이미 상대에게 보낸 취소를 조용히 되살리지 않음 → 보류, 재준비 확인 요청: {lb}"
+        else:
+            why = f"이미 '{before.get('status')}' 상태인 일이 바뀜 → 조용히 바꾸지 않고 보류, 상대 확인 요청: {lb}"
+        if cascade_why:
+            why += f" · {cascade_why}"
+        return Outcome(event_id, ts, mode, "reconfirm_required", why, *where, details)
+    if guard_code:
+        return Outcome(event_id, ts, mode, guard_code, f"{guard_reason}: {lb}", *where, details)
+    if ch.get("item") == "투약" and ch.get("missing"):
+        return Outcome(event_id, ts, mode, "med_form_incomplete",
+                       f"투약의뢰서 필수 항목 누락({', '.join(ch['missing'])}) → 투약 리스트 보류, 정식 의뢰서 필요",
+                       *where, details)
+    if ch.get("item") == "하원" and ch.get("registered") is False:
+        return Outcome(event_id, ts, mode, "pickup_unregistered_notified",
+                       f"미등록 인계자({ch['pickup_person']})를 등록 보호자({sender})가 알림 → 하원 전 알림 (전화 확인 불필요)",
+                       *where, details)
+    if cascade_why:
+        return Outcome(event_id, ts, mode, "cascade_change",
+                       f"연쇄 반영: {lb} '{before.get('content')}'({before.get('status')}) → "
+                       f"'{row['content']}'({row['status']}) · {cascade_why}", *where, details)
+    return Outcome(event_id, ts, mode, "ledger_changed", f"장부 변경: {lb} → {row['content']}", *where, details)
+
+
+def draft_outcome(ev: dict, d: dict) -> Outcome:
+    """draft_message 결과 → 결정 기록."""
+    ts = ev["ts"]
+    if d["result"] == "skipped_refused_before":
+        return Outcome(ev["id"], ts, SILENCE, "refused_before", f"다시 묻지 않음: {d['reason']}")
+    if d["result"] == "already_drafted":
+        return Outcome(ev["id"], ts, SILENCE, "already_drafted", f"같은 초안이 이미 승인 대기 중 (초안 {d['draft']['id']})")
+    if d["result"] != "drafted":
+        return Outcome(ev["id"], ts, PENDING, "draft_error", d.get("error", "초안 실패"))
+    dr = d["draft"]
+    return Outcome(ev["id"], ts, ALERT, "awaiting_approval",
+                   f"승인 대기: {dr['recipient']}에게 보낼 {dr['kind']} 초안 — {dr['content']}",
+                   dr["child_id"], dr["date"], None, dr["ledger_id"], {"draft_id": dr["id"]})
+
+
 class Pipeline:
-    def __init__(self, store: Store, interpreter: Interpreter | None = None):
+    def __init__(self, store: Store, interpreter: Interpreter | None = None, agent=None,
+                 drafter: Drafter | None = None, outbox: Outbox | None = None):
         self.store = store
         self.interpreter = interpreter or RecordedInterpreter()
+        self.agent = agent   # margin.agent.AgentRunner (선택)
+        self.drafter = drafter or getattr(agent, "drafter", None) or Drafter(store)
+        self.outbox = outbox or getattr(agent, "outbox", None) or Outbox(store)
 
     @property
     def connected(self) -> bool:
@@ -82,6 +156,7 @@ class Pipeline:
             "med_form": self._on_incoming,
             "teacher_action": self._on_teacher_action,
             "teacher_sent": self._on_teacher_sent,
+            "teacher_decision": self._on_teacher_decision,
         }.get(ev["type"])
         if handler is None:
             outs = [Outcome(ev["id"], ts, SILENCE, "unknown_event_type", f"알 수 없는 이벤트 종류: {ev['type']}")]
@@ -152,7 +227,11 @@ class Pipeline:
                             f"중복: {dup['ts'][11:16]} {dup['channel']} 메시지({dup['id']})와 같은 내용",
                             details={"duplicate_of": dup["id"]})]
 
-        # 3) 해석
+        # 3) 연결 후 관계자 메시지 → Deep Agent가 깨어난다 (해석 → 장부 → 연쇄 → 초안 → 승인 요청)
+        if ev["type"] == "message" and mode == ALERT and self.agent is not None:
+            return self.agent.handle(ev, contact)
+
+        # 3') 해석 (투약의뢰서는 정형 양식이라 코드가 읽는다)
         if ev["type"] == "med_form":
             changes = rules.med_form_changes(ev["form"], self.store.setting("med_form_required_fields", []))
             for ch in changes:
@@ -171,40 +250,20 @@ class Pipeline:
 
     def _apply(self, ev: dict, contact: dict, ch: dict, mode: str) -> Outcome:
         ts = ev["ts"]
-        if ch.get("item") == "하원" and ch.get("pickup_person"):
+        if ch.get("item") == "하원" and ch.get("pickup_person") and "registered" not in ch:
             ch = rules.pickup_change(self.store, ch)
         child_id = self.store.child_id(ch["child"])
+        g = guard_change(self.store, child_id=child_id, date=ch["date"], item=ch["item"], content=ch["content"],
+                         status=ch.get("status", "예정"), evidence_event_id=ev["id"], certainty=ch.get("certainty"))
         try:
             res = self.store.update_ledger(
-                child_id, ch["date"], ch["item"], ch["content"], ch.get("status", "예정"),
+                child_id, ch["date"], ch["item"], g.content, g.status,
                 key=ch.get("key", "default"), deadline=ch.get("deadline"),
                 evidence_event_id=ev["id"], evidence_quote=ch.get("quote"), at=ts)
         except EvidenceError as e:
             return Outcome(ev["id"], ts, PENDING, "evidence_not_verbatim", f"근거 인용 검증 실패 → 반영 보류: {e}",
                            child_id, ch["date"], ch["item"])
-        row = res["after"]
-        base = (ev["id"], ts)
-        where = (child_id, ch["date"], ch["item"], res["ledger_id"])
-        details = {"content": row["content"], "status": row["status"], "quote": ch.get("quote"),
-                   "before": (res["before"] or {}).get("content"), "from": contact["name"]}
-        if res["result"] == "no_change":
-            return Outcome(*base, SILENCE, "ledger_unchanged",
-                           f"장부 변화 없음: {self._label(row)} 이미 '{row['content']}'", *where, details)
-        if res["result"] == "reconfirm_required":
-            return Outcome(*base, mode, "reconfirm_required",
-                           f"이미 {res['before']['status']}된 작업이 번복됨 → 재준비 확인 요청: {self._label(row)}",
-                           *where, details)
-        reason_code, reason = "ledger_changed", f"장부 변경: {self._label(row)} → {row['content']}"
-        if ch.get("item") == "투약" and ch.get("missing"):
-            reason_code = "med_form_incomplete"
-            reason = f"투약의뢰서 필수 항목 누락({', '.join(ch['missing'])}) → 투약 리스트 보류, 정식 의뢰서 필요"
-        elif ch.get("item") == "하원" and ch.get("registered") is False:
-            reason_code = "pickup_unregistered_notified"
-            reason = (f"미등록 인계자({ch['pickup_person']})를 등록 보호자({contact['name']})가 알림 "
-                      f"→ 하원 전 알림 (전화 확인 불필요)")
-        if mode == BASELINE:
-            reason_code, reason = "baseline_ingested", f"연결 전 이력 기준선 반영(알림 없음): {self._label(row)} {row['content']}"
-        return Outcome(*base, mode, reason_code, reason, *where, details)
+        return ledger_outcome(self.store, ev["id"], ts, ch, res, mode, contact["name"], g.code, g.reason)
 
     def _on_teacher_action(self, ev: dict, *_):
         ts, child = ev["ts"], ev["child"]
@@ -215,8 +274,50 @@ class Pipeline:
         if res["result"] == "not_found":
             return [Outcome(ev["id"], ts, SILENCE, "teacher_action_no_row",
                             f"선생님 기록({ev['action']})에 해당하는 장부 줄 없음", item=item)]
-        return [Outcome(ev["id"], ts, RECORD, "teacher_marked_done", f"선생님 기록: {child} {item} 완료",
+        outs = [Outcome(ev["id"], ts, RECORD, "teacher_marked_done", f"선생님 기록: {child} {item} 완료",
                         res["after"]["child_id"], date, item, res["ledger_id"])]
+        if item == "투약" and self.connected:
+            # 체크 = 투약 완료 기록 → 투약보고서 초안 (고정 양식, LLM 없음) → 선생님 승인 후 전송
+            d = self.drafter.draft(recipient="", kind="투약보고서", ledger_id=res["ledger_id"], facts=ev.get("note", ""),
+                                   event_id=ev["id"], at=ts, given_at=ts)
+            outs.append(self._draft_outcome(ev, d))
+        return outs
+
+    def _draft_outcome(self, ev: dict, d: dict) -> Outcome:
+        return draft_outcome(ev, d)
+
+    def _on_teacher_decision(self, ev: dict, *_):
+        """미리 적어 둔 선생님 결정(승인/거절). 대상 초안은 받는 사람·아이·종류로 찾는다."""
+        ts, m = ev["ts"], ev.get("draft", {})
+        cid = self.store.child_id(m["child"]) if m.get("child") else None
+        cands = [d for d in self.store.drafts(status="초안")
+                 if (not m.get("recipient") or m["recipient"] in d["recipient"])
+                 and (cid is None or d["child_id"] == cid) and (not m.get("kind") or d["kind"] == m["kind"])]
+        if not cands:
+            return [Outcome(ev["id"], ts, SILENCE, "no_pending_draft", f"결정할 승인 대기 초안 없음: {m}")]
+        d = cands[-1]
+        approve = ev["decision"] == "approve"
+        if approve:
+            self.outbox.approve(d["id"], ts)
+            outs = [Outcome(ev["id"], ts, RECORD, "teacher_approved",
+                            f"선생님 승인: {d['recipient']}에게 {d['kind']} (초안 {d['id']})",
+                            d["child_id"], d["date"], None, d["ledger_id"], {"draft_id": d["id"]})]
+        else:
+            self.outbox.reject(d["id"], ts, ev.get("reason"))
+            outs = [Outcome(ev["id"], ts, RECORD, "teacher_refused",
+                            f"선생님 거절 → 보내지 않음, 같은 건 다시 묻지 않음: {d['kind']} · 사유: {ev.get('reason') or '없음'}",
+                            d["child_id"], d["date"], None, d["ledger_id"], {"draft_id": d["id"]})]
+        if d["thread_id"] and self.agent is not None:
+            return outs + self.agent.resume(ev, d["thread_id"])
+        if approve:   # 코드가 만든 초안(투약보고서 등)은 여기서 바로 보낸다. 승인 검사는 Outbox가 한 번 더 한다
+            try:
+                r = self.outbox.send(d["id"], ts)
+            except NotApproved as e:   # pragma: no cover - 위에서 승인했으므로 오지 않음
+                return outs + [Outcome(ev["id"], ts, PENDING, "send_blocked_no_approval", str(e))]
+            outs.append(Outcome(ev["id"], ts, RECORD, "sent" if r["result"] == "sent" else r["result"],
+                                f"전송: {d['recipient']} ← {d['content']}", d["child_id"], d["date"], None,
+                                d["ledger_id"], {"draft_id": d["id"]}))
+        return outs
 
     def _on_teacher_sent(self, ev: dict, *_):
         ts = ev["ts"]
@@ -243,9 +344,4 @@ class Pipeline:
         return outs
 
     def _label(self, row: dict) -> str:
-        if row["child_id"] == CLASS_CHILD:
-            name = "반 전체"
-        else:
-            ch = self.store.child(row["child_id"])
-            name = ch["name"] if ch else row["child_id"]
-        return f"{name} {row['date'][5:]} {row['item']}"
+        return label(self.store, row)
