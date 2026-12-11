@@ -203,3 +203,52 @@ def test_state_version_lets_other_screens_follow():
     assert v1 != v0
     d.reset()
     assert d.state()["version"] not in (v0, v1)
+
+
+# ---------------------------------------------------------------- 카드에서 바로 고쳐서 보내기
+def _med_report_draft(d):
+    d.step("scene", "e14a")          # 13:01 도윤 투약 체크 → 투약보고서 초안
+    return next(x for x in d.store.drafts(status="초안") if x["kind"] == "투약보고서")
+
+
+def test_teacher_can_edit_med_report_note_and_send_it():
+    d = web.Demo("offline", decisions="manual")
+    dr = _med_report_draft(d)
+    edited = dr["content"].replace("특이사항: 없음", "특이사항: 반만 먹었어요")
+    d.decide(dr["id"], True, None, edited)
+    after = d.store.draft(dr["id"])
+    assert after["status"] == "전송됨" and after["content"] == edited and after["edited_from"] == dr["content"]
+    sent = d.store.sent_snapshots()[-1]
+    assert sent["content_summary"] == edited                          # 보낸 기록도 고친 문장
+    codes = [o["reason_code"] for o in d.log[-1]["outcomes"]]
+    assert codes[:2] == ["teacher_edited", "teacher_approved"] and "sent" in codes
+    ed = d.log[-1]["outcomes"][0]["details"]
+    assert ed["original"] == dr["content"] and ed["edited"] == edited  # 공책에 원문과 수정본
+
+
+def test_med_report_fields_other_than_note_cannot_be_edited():
+    d = web.Demo("offline", decisions="manual")
+    dr = _med_report_draft(d)
+    d.decide(dr["id"], True, None, dr["content"].replace("3ml", "5ml"))
+    assert d.store.draft(dr["id"])["status"] == "초안"                # 승인하지 않고 그대로 대기
+    assert d.log[-1]["outcomes"][0]["reason_code"] == "teacher_edit_blocked"
+
+
+def test_edited_text_still_goes_through_draft_checks():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e06")
+    dr = d.store.drafts(status="초안")[0]
+    d.decide(dr["id"], True, None, "Hmm wait, let me fix this. 도윤이 오늘 결석이에요.")
+    assert d.store.draft(dr["id"])["status"] == "초안"
+    assert d.log[-1]["outcomes"][0]["reason_code"] == "teacher_edit_blocked"
+    ok = "도윤이가 오늘 결석해서 점심 토마토리조또는 준비하지 않으셔도 됩니다."
+    d.decide(dr["id"], True, None, ok)
+    assert d.store.draft(dr["id"])["status"] == "전송됨" and d.store.draft(dr["id"])["content"] == ok
+
+
+def test_unchanged_text_is_a_plain_approval():
+    d = web.Demo("offline", decisions="manual")
+    dr = _med_report_draft(d)
+    d.decide(dr["id"], True, None, dr["content"] + "  ")
+    assert d.store.draft(dr["id"])["edited_from"] is None
+    assert "teacher_edited" not in [o["reason_code"] for o in d.log[-1]["outcomes"]]

@@ -237,6 +237,28 @@ class Drafter:
         return teacher_text(safe_text(kind, name, date, row), self.store), {"used": "ledger_only", "rejected": tried}
 
 
+MED_NOTE = "특이사항: "
+
+
+def teacher_edit_problems(d: dict, edited: str) -> list[str]:
+    """선생님이 승인하면서 고친 문장 검사. 빈 목록이면 그대로 보낸다.
+    - 투약보고서는 공식 서류라 의뢰서에서 옮긴 칸(약·용량·시각·보관)은 그대로 두고 특이사항만 고칠 수 있다.
+    - 다른 초안도 보내기 전 문장 검사(영어 메모, 내부 번호, 같은 문장 반복 등)는 똑같이 통과해야 한다."""
+    edited = (edited or "").strip()
+    if not edited:
+        return ["빈 문장"]
+    if d["kind"] == "투약보고서":
+        head = d["content"].split(MED_NOTE, 1)[0]
+        if MED_NOTE not in edited or edited.split(MED_NOTE, 1)[0] != head:
+            return ["투약보고서는 약·용량·시각·보관 칸을 바꿀 수 없어요 (특이사항만 고칠 수 있어요)"]
+        if not edited.split(MED_NOTE, 1)[1].strip():
+            return ["특이사항이 비어 있어요 (없으면 '없음')"]
+        return []
+    if d["kind"] == "인수인계":
+        return [] if len(edited) <= 1200 else ["너무 길어요"]
+    return draft_problems(edited)
+
+
 class Outbox:
     """승인된 초안만 보낸다. 보낸 스냅샷을 남기고, 같은 내용은 다시 보내지 않는다."""
 
@@ -244,7 +266,15 @@ class Outbox:
         self.store = store
         self.deliver = deliver or (lambda d: None)   # 실제 채널 연동 자리 (리플레이에서는 기록만)
 
-    def approve(self, draft_id: int, at: str) -> dict:
+    def approve(self, draft_id: int, at: str, content: str | None = None) -> dict:
+        """승인. content가 있으면 선생님이 고친 문장으로 바꿔서 승인한다 (원문은 edited_from에 남긴다).
+        고친 문장이 검사에 걸리면 BadDraftText, 초안은 그대로 승인 대기."""
+        d = self.store.draft(draft_id)
+        if content is not None and content.strip() != d["content"].strip():
+            probs = teacher_edit_problems(d, content)
+            if probs:
+                raise BadDraftText("고친 문장을 보낼 수 없어요: " + ", ".join(probs))
+            self.store.set_draft(draft_id, content=content.strip(), edited_from=d["content"])
         return self.store.set_draft(draft_id, status="승인됨", decided_at=at)
 
     def reject(self, draft_id: int, at: str, reason: str | None) -> dict:

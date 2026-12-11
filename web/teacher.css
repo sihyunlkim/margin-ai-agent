@@ -124,6 +124,35 @@ body.framed .statusbar {
   white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
 }
 .decision .msg.open { -webkit-line-clamp: unset; }
+.decision .msg[data-open] { cursor: text; position: relative; transition: background .15s; }
+.decision .msg[data-open]:active { background: #e5e5ea; }
+.decision .msg .pencil {
+  display: block; margin-top: 6px; font-size: 13px; font-weight: 500; color: var(--blue);
+}
+.decision .msg .pencil::before { content: "✎ "; }
+/* 바로 고치기 (iOS 입력칸처럼) */
+.decision.editing { box-shadow: inset 4px 0 0 var(--blue); }
+.decision h3 .edited-tag { display: none; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px; font-weight: 600; vertical-align: 2px; background: rgba(0, 122, 255, .12); color: var(--blue); }
+.decision.edited h3 .edited-tag { display: inline-block; }
+.decision textarea {
+  width: 100%; display: block; resize: none; border: 0; outline: 0; font: inherit; font-size: 15px; line-height: 1.4; color: #1c1c1e;
+  background: var(--card); border-radius: 12px; padding: 10px 12px; box-shadow: 0 0 0 1.5px var(--blue), 0 0 0 5px rgba(0, 122, 255, .14);
+  overflow: hidden; caret-color: var(--blue); -webkit-line-clamp: unset; min-height: 44px;
+}
+.decision .msg.locked { position: relative; color: var(--label-2); -webkit-line-clamp: unset; border-radius: 12px 12px 0 0; padding: 10px 34px 8px 12px; }
+.decision .msg.locked .lock {
+  position: absolute; top: 13px; right: 13px; width: 12px; height: 14px; opacity: .45;
+  background: no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 14'%3E%3Crect x='1' y='6' width='10' height='8' rx='2' fill='%233c3c43'/%3E%3Cpath d='M3.5 6V4.2a2.5 2.5 0 0 1 5 0V6' stroke='%233c3c43' stroke-width='1.6' fill='none'/%3E%3C/svg%3E");
+}
+.note-field { display: block; background: var(--bg); border-radius: 0 0 12px 12px; padding: 2px 8px 8px; }
+.note-field > span { display: block; padding: 4px 4px 4px; font-size: 12px; font-weight: 600; color: var(--blue); letter-spacing: .02em; }
+.note-chips { display: flex; gap: 6px; overflow-x: auto; padding: 10px 1px 2px; scrollbar-width: none; }
+.note-chips::-webkit-scrollbar { display: none; }
+.note-chip { flex: none; height: 32px; padding: 0 12px; border-radius: 16px; font-size: 14px; background: var(--fill); color: var(--label); transition: background .15s, color .15s, transform .1s; }
+.note-chip:active { transform: scale(.95); }
+.note-chip.on { background: var(--blue); color: #fff; }
+.edit-foot { margin: 8px 2px 0; font-size: 12px; color: var(--label-2); }
+.edit-foot .link { color: var(--blue); font-size: 12px; font-weight: 500; padding: 0 0 0 4px; }
 .decision .why { margin: 8px 0 0; font-size: 13px; color: var(--label-2); }
 .actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; margin-top: 12px; }
 .pill { height: 44px; border-radius: 12px; font-size: 16px; font-weight: 600; transition: transform .12s, opacity .12s; }
@@ -158,6 +187,7 @@ body.framed .statusbar {
 .cell ul li { margin: 1px 0; }
 .chip { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 6px; margin-top: 6px; }
 .chip.cover { background: rgba(175, 82, 222, .14); color: var(--purple); }
+.chip.edit { background: rgba(0, 122, 255, .12); color: var(--blue); }
 .chip.red { background: rgba(255, 59, 48, .12); color: var(--red); }
 .cell.conflict { box-shadow: inset 3px 0 0 var(--red); }
 .cell.sent-row { padding-top: 9px; padding-bottom: 9px; }

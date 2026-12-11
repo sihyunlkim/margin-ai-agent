@@ -13,6 +13,7 @@ let pickedDate = null;       // 사용자가 고른 장부 날짜 (없으면 시
 const openTraces = new Set();
 const closedTraces = new Set();
 const openRows = new Set();
+const nbEdits = new Map();   // 승인 패널에서 고치는 중인 초안: id → 문장
 let lastFresh = { seq: Infinity, ledger: new Set() };
 
 // ── 서버 ────────────────────────────────────────────
@@ -224,7 +225,7 @@ function leftHTML(l) {
     const ok = ev.decision === "approve";
     const by = l.origin === "teacher" ? "선생님 (화면에서)" : "선생님";
     return `<div class="meta">${time}<span class="who">${by}</span></div>
-      <div class="bubble teacher">${ok ? "초안 승인" : "초안 거절"}${ev.reason ? ` · “${esc(ev.reason)}”` : ""}</div>`;
+      <div class="bubble teacher">${ok ? (ev.content ? "초안을 고쳐서 승인" : "초안 승인") : "초안 거절"}${ev.reason ? ` · “${esc(ev.reason)}”` : ""}</div>`;
   }
   if (t === "teacher_action") {
     const what = ev.action === "med_check" ? "투약 완료 체크" : ev.action === "pickup_done" ? "하원 완료 체크" : ev.action;
@@ -249,6 +250,13 @@ function noteKind(o) {
   return o.action;
 }
 const TAG = { handover: "박선생님께", conflict: "확인 필요", alert: "알림", cascade: "↳ 연쇄", approval: "승인 요청", silence: "침묵", baseline: "기준선", record: "기록", pending: "보류" };
+
+// 원문과 고친 글에서 바뀐 부분만 (투약보고서면 특이사항 칸만) 보여 준다
+function editDiff(a, b) {
+  const N = "특이사항: ";
+  if (a.includes(N) && b.includes(N) && a.split(N)[0] === b.split(N)[0]) return [N + a.split(N).slice(1).join(N), N + b.split(N).slice(1).join(N)];
+  return [a, b];
+}
 
 function noteHTML(o) {
   const k = noteKind(o), d = o.details || {};
@@ -275,6 +283,12 @@ function noteHTML(o) {
   } else if (o.reason_code === "guardian_conflict" && d.earlier) {
     body = `<b>보호자 말이 엇갈려요</b> · ${esc(kid(o.child_id))} ${esc(o.item)}
       <span class="why">${hm(d.earlier.ts)} ${esc(d.earlier.from)}: “${esc(d.earlier.quote)}”<br>${hm(d.later.ts)} ${esc(d.later.from)}: “${esc(d.later.quote)}”<br>최신 말(${esc(d.later.content)})로 반영했지만, 보호자께 직접 확인해 주세요.</span>`;
+  } else if (o.reason_code === "teacher_edited" && d.original) {
+    const [a, b] = editDiff(d.original, d.edited);
+    body = `<b>선생님이 고쳐서 승인</b> · ${esc(o.reason.replace(/^선생님이 고쳐서 승인: /, ""))}
+      <span class="edit-diff"><span class="was">${esc(a)}</span><span class="arrow">→</span><b>${esc(b)}</b></span>`;
+  } else if (o.reason_code === "teacher_edit_blocked") {
+    body = `<b>고친 문장은 보내지 않았어요</b> · 초안은 그대로 승인 대기<span class="why">${esc(o.reason.replace(/^고친 문장을 보낼 수 없어요: /, ""))}</span>`;
   } else if (o.reason_code === "ledger_changed" && d.before && d.before !== d.content) {
     body = `장부 변경 · <b>${esc(kid(o.child_id))} ${esc(o.item)}</b> <span class="change"><span class="was">${esc(d.before)}</span><span class="arrow">→</span><b>${esc(d.content)}</b></span>`;
   } else if (o.reason_code === "reconfirm_required" && d.before_status) {
@@ -448,15 +462,51 @@ function renderDrafts() {
   $("#decHint").textContent = S.decisions === "script"
     ? "지금은 대본에 적힌 선생님 결정대로 재생해요. 여기서 직접 누르면 그때부터는 직접 결정 모드가 됩니다."
     : "직접 결정 모드예요. 승인해야만 보내지고, 거절한 건은 다시 묻지 않아요.";
-  $("#drafts").innerHTML = pending.length ? pending.map((d) => `
-    <div class="draft" data-draft="${d.id}">
+  for (const id of [...nbEdits.keys()]) if (!pending.some((d) => d.id === id)) nbEdits.delete(id);
+  if (document.activeElement && document.activeElement.matches("#drafts textarea")) return;   // 고치는 중엔 다시 그리지 않음
+  $("#drafts").innerHTML = pending.length ? pending.map((d) => {
+    const text = nbEdits.has(d.id) ? nbEdits.get(d.id) : d.content;
+    const edited = text.trim() !== d.content.trim();
+    return `
+    <div class="draft${edited ? " edited" : ""}" data-draft="${d.id}">
       <div class="to"><b>${esc(d.recipient)}</b>에게 · ${esc(kindLabel(d.kind))}${d.child_name ? ` · ${esc(d.child_name)}` : ""} · ${hm(d.created_at)} 작성</div>
-      <div class="letter">${esc(d.content)}</div>
+      <textarea class="letter" data-letter="${d.id}" rows="2" spellcheck="false" aria-label="보낼 문장 (눌러서 고치기)">${esc(text)}</textarea>
+      <div class="letter-hint">${d.kind === "투약보고서" ? "눌러서 고칠 수 있어요 · 투약보고서는 특이사항만 바꿀 수 있어요" : "눌러서 고칠 수 있어요 · 고친 문장도 보내기 전에 다시 검사해요"}</div>
       <div class="draft-actions">
-        <button class="btn-approve" data-approve="${d.id}">승인하고 보내기</button>
+        <button class="btn-approve" data-approve="${d.id}">${edited ? "고친 내용으로 보내기" : "승인하고 보내기"}</button>
         <button class="btn-reject" data-reject="${d.id}">거절</button>
       </div>
-    </div>`).join("") : `<p class="none">기다리는 초안이 없어요. Margin은 선생님 승인 없이 아무것도 보내지 않습니다.</p>`;
+    </div>`;
+  }).join("") : `<p class="none">기다리는 초안이 없어요. Margin은 선생님 승인 없이 아무것도 보내지 않습니다.</p>`;
+  document.querySelectorAll("#drafts textarea").forEach(growLetter);
+}
+
+function growLetter(t) { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; }
+
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (!t.dataset || !t.dataset.letter) return;
+  growLetter(t);
+  const id = +t.dataset.letter, d = S.drafts.find((x) => x.id === id);
+  nbEdits.set(id, t.value);
+  const edited = d && t.value.trim() !== d.content.trim();
+  t.closest(".draft").classList.toggle("edited", !!edited);
+  t.closest(".draft").querySelector(".btn-approve").textContent = edited ? "고친 내용으로 보내기" : "승인하고 보내기";
+});
+
+async function approveDraft(id) {
+  const d = S.drafts.find((x) => x.id === id);
+  const body = { draft_id: id, decision: "approve" };
+  if (d && nbEdits.has(id) && nbEdits.get(id).trim() !== d.content.trim()) body.content = nbEdits.get(id);
+  if (document.activeElement) document.activeElement.blur();
+  const r = await act("/api/decide", body);
+  if (!r) return;
+  if (S.drafts.some((x) => x.id === id && x.status === "초안")) {
+    const o = [...S.log].reverse().flatMap((l) => l.outcomes).find((x) => x.reason_code === "teacher_edit_blocked" && x.details && x.details.draft_id === id);
+    toast(o ? o.reason : "보내지 못했어요", true);
+  } else {
+    nbEdits.delete(id);
+  }
 }
 
 function renderOutbox() {
@@ -465,7 +515,7 @@ function renderOutbox() {
   const direct = S.sent.filter((s) => !s.draft_id);
   const html = done.map((d) => d.status === "거절됨"
     ? `<div class="sent refused"><div class="to">${hm(d.decided_at)} 거절 · <b>${esc(d.recipient)}</b> · ${esc(kindLabel(d.kind))}</div><p>${esc(d.content)}</p><div class="reason">사유: ${esc(d.decision_reason || "없음")} · 다시 묻지 않음</div></div>`
-    : `<div class="sent"><div class="to">${hm(d.decided_at)} ${d.status === "전송됨" ? "보냄" : "승인됨"} · <b>${esc(d.recipient)}</b> · ${esc(kindLabel(d.kind))}</div><p>${esc(d.content)}</p></div>`).join("")
+    : `<div class="sent"><div class="to">${hm(d.decided_at)} ${d.status === "전송됨" ? "보냄" : "승인됨"} · <b>${esc(d.recipient)}</b> · ${esc(kindLabel(d.kind))}${d.edited_from ? ` · <span class="fixed">선생님이 고침</span>` : ""}</div><p>${esc(d.content)}</p></div>`).join("")
     + direct.map((s) => `<div class="sent"><div class="to">${hm(s.sent_at)} 선생님이 직접 보냄 · <b>${esc(s.recipient)}</b></div><p>${esc(s.content_summary)}</p></div>`).join("");
   $("#outbox").innerHTML = html || `<p class="none">아직 보낸 것이 없어요.</p>`;
 }
@@ -510,7 +560,7 @@ document.addEventListener("click", async (e) => {
   if (t.id === "playBtn") return play();
   if (t.id === "resetBtn") { stopPlay(); pickedDate = null; openRows.clear(); return act("/api/reset", {}); }
   if (t.dataset.date && t.classList.contains("tab")) { pickedDate = t.dataset.date; return renderLedger(); }
-  if (t.dataset.approve) return act("/api/decide", { draft_id: +t.dataset.approve, decision: "approve" });
+  if (t.dataset.approve) return approveDraft(+t.dataset.approve);
   if (t.dataset.reject) {
     const box = t.closest(".draft");
     if (box.querySelector(".reject-box")) return;

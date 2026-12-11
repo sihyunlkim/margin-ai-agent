@@ -347,7 +347,7 @@ class Demo:
                     break
             return {"from_seq": first_seq}
 
-    def decide(self, draft_id: int, approve: bool, reason: str | None) -> dict:
+    def decide(self, draft_id: int, approve: bool, reason: str | None, content: str | None = None) -> dict:
         with self.lock:
             d = self.store.draft(draft_id)
             if not d or d["status"] != "초안":
@@ -359,6 +359,8 @@ class Demo:
                   "draft": {"id": draft_id}, "decision": "approve" if approve else "reject"}
             if not approve:
                 ev["reason"] = reason or "선생님이 화면에서 거절"
+            elif content is not None and content.strip() != d["content"].strip():
+                ev["content"] = content   # 선생님이 카드에서 고친 문장 (검사 후 이 문장으로 보낸다)
             first_seq = len(self.log)
             self._process(ev, origin="teacher")
             return {"from_seq": first_seq}
@@ -485,7 +487,7 @@ def make_handler(demo: Demo):
                     return self._job(lambda: demo.step(body.get("mode", "one"), body.get("until")), label)
                 elif path == "/api/decide":
                     return self._job(lambda: demo.decide(int(body["draft_id"]), body.get("decision") == "approve",
-                                                         body.get("reason")), label)
+                                                         body.get("reason"), body.get("content")), label)
                 elif path == "/api/inject":
                     if not body.get("sender") or not body.get("text"):
                         return self._json({"error": "보낸 사람과 내용을 모두 적어 주세요"}, 400)

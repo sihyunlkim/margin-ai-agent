@@ -16,6 +16,9 @@ let seen = null;            // 이미 본 알림 (새 알림이면 배너)
 let lastVersion = null;
 let lastJob = false;
 const openMsgs = new Set();
+const edits = new Map();    // 선생님이 카드에서 고치는 중인 초안: id → 문장 (새로 그려도 지워지지 않게)
+const MED_NOTE = "특이사항: ";
+const NOTE_CHIPS = ["없음", "반만 먹었어요", "먹고 조금 토했어요", "잘 먹었어요", "먹기 싫어해서 나눠서 먹였어요"];
 
 // ── 서버 ────────────────────────────────────────────
 async function api(path, body) {
@@ -162,8 +165,9 @@ function buildFeed() {
       } else if (o.action === "record" && (o.reason_code === "sent" || o.reason_code === "teacher_refused")) {
         const sent = o.reason_code === "sent";
         const m = o.reason.match(/^전송: (.+?) ← ([\s\S]*)$/);
-        cards.push({ key: `${l.seq}:${o.reason_code}:${o.details && o.details.draft_id}`, ts: o.ts, small: true, ico: "sent", ch: sent ? "✓" : "–", also: [], chips: [],
-          title: sent ? `${m ? m[1] : ""}에게 보냈어요` : "보내지 않았어요",
+        const fixed = sent && l.outcomes.some((x) => x.reason_code === "teacher_edited" && x.details && o.details && x.details.draft_id === o.details.draft_id);
+        cards.push({ key: `${l.seq}:${o.reason_code}:${o.details && o.details.draft_id}`, ts: o.ts, small: true, ico: "sent", ch: sent ? "✓" : "–", also: [], chips: fixed ? [["edit", "선생님이 고침"]] : [],
+          title: sent ? `${m ? m[1] : ""}에게 ${fixed ? "고쳐서 " : ""}보냈어요` : "보내지 않았어요",
           body: sent ? (m ? m[2] : "") : o.reason.replace(/^.*?사유: /, "사유: ") });
       }
     }
@@ -216,27 +220,91 @@ function render() {
   }
 }
 
+function isEdited(d) { return edits.has(d.id) && edits.get(d.id).trim() !== d.content.trim(); }
+
+function editorHTML(d) {
+  const text = edits.get(d.id);
+  if (d.kind === "투약보고서" && d.content.includes(MED_NOTE)) {
+    // 공식 서류: 의뢰서에서 옮긴 칸은 그대로, 특이사항만 바로 고친다
+    const head = d.content.split(MED_NOTE)[0];
+    const note = text.includes(MED_NOTE) ? text.split(MED_NOTE).slice(1).join(MED_NOTE) : "";
+    return `<div class="editor med">
+        <p class="msg locked"><span class="lock" aria-hidden="true"></span>${esc(head.trim().replace(/\s*·$/, ""))}</p>
+        <label class="note-field"><span>특이사항</span>
+          <textarea rows="1" data-note="${d.id}" enterkeyhint="done" placeholder="없음">${esc(note)}</textarea></label>
+        <div class="note-chips">${NOTE_CHIPS.map((c) => `<button class="note-chip${note.trim() === c ? " on" : ""}" data-chip="${d.id}" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+        <p class="edit-foot">약·용량·시각·보관은 의뢰서에서 옮긴 칸이라 바꿀 수 없어요. <button class="link" data-revert="${d.id}">원래대로</button></p>
+      </div>`;
+  }
+  return `<div class="editor">
+      <textarea class="msg edit" data-edit="${d.id}" rows="3">${esc(text)}</textarea>
+      <p class="edit-foot">보내기 전에 한 번 더 검사해요. <button class="link" data-revert="${d.id}">원래대로</button></p>
+    </div>`;
+}
+
 function renderDecisions() {
   const pending = S.drafts.filter((d) => d.status === "초안");
   const badge = $("#tabBadge");
   badge.hidden = !pending.length; badge.textContent = pending.length;
+  for (const id of [...edits.keys()]) if (!pending.some((d) => d.id === id)) edits.delete(id);
+  // 선생님이 글을 쓰는 중이면 카드를 다시 그리지 않는다 (커서·키보드가 날아가지 않게)
+  if ($("#decisions").contains(document.activeElement) && document.activeElement.matches("textarea")) return;
   if (!pending.length) { $("#decisions").innerHTML = ""; return; }
   const src = (d) => S.log.find((l) => l.outcomes.some((o) => o.details && o.details.draft_id === d.id && o.reason_code !== "sent"));
   $("#decisions").innerHTML = `<div class="group-title"><b>지금 결정할 일</b><span>${pending.length}건</span></div>` +
     pending.map((d) => {
       const l = src(d);
       const why = l && isMsg(l) ? `${esc(l.sender_name || l.event.sender)}: “${esc(l.text.slice(0, 70))}${l.text.length > 70 ? "…" : ""}”` : "";
+      const editing = edits.has(d.id);
       return `<div class="decision-wrap" data-wrap="${d.id}">
         <div class="swipe-bg"><span class="yes">보내기</span><span class="no">거절</span></div>
-        <article class="decision" data-draft="${d.id}">
+        <article class="decision${editing ? " editing" : ""}${isEdited(d) ? " edited" : ""}" data-draft="${d.id}">
           <div class="to"><span><b>${esc(d.recipient)}</b>에게${d.child_name ? ` · ${esc(d.child_name)}` : ""}</span><span>${hm(d.created_at)}</span></div>
-          <h3>${esc(KIND[d.kind] || (d.kind || "").replaceAll("_", " "))}</h3>
-          <p class="msg${openMsgs.has(d.id) ? " open" : ""}" data-open="${d.id}">${esc(d.content)}</p>
+          <h3>${esc(KIND[d.kind] || (d.kind || "").replaceAll("_", " "))}<span class="edited-tag">고침</span></h3>
+          ${editing ? editorHTML(d) : `<p class="msg${openMsgs.has(d.id) ? " open" : ""}" data-open="${d.id}" role="button" aria-label="눌러서 고치기">${esc(d.content)}<span class="pencil">눌러서 고치기</span></p>`}
           ${why ? `<p class="why">${why}</p>` : ""}
-          <div class="actions"><button class="pill gray" data-reject="${d.id}">거절</button><button class="pill blue" data-approve="${d.id}">승인하고 보내기</button></div>
+          <div class="actions"><button class="pill gray" data-reject="${d.id}">거절</button><button class="pill blue" data-approve="${d.id}">${isEdited(d) ? "고친 내용으로 보내기" : "승인하고 보내기"}</button></div>
         </article></div>`;
-    }).join("") + `<p class="swipe-hint">오른쪽으로 밀면 보내고, 왼쪽으로 밀면 거절해요. 승인 없이는 아무것도 보내지 않아요.</p>`;
+    }).join("") + `<p class="swipe-hint">글을 누르면 바로 고칠 수 있어요. 오른쪽으로 밀면 보내고, 왼쪽으로 밀면 거절해요. 승인 없이는 아무것도 보내지 않아요.</p>`;
+  document.querySelectorAll("#decisions textarea").forEach(grow);
 }
+
+function grow(t) { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }
+
+// 고친 글을 상태에 반영하고, 카드 전체를 다시 그리지 않고 버튼·표시만 바꾼다
+function setEdit(id, text) {
+  edits.set(id, text);
+  const d = S.drafts.find((x) => x.id === id);
+  const card = document.querySelector(`.decision[data-draft="${id}"]`);
+  if (!d || !card) return;
+  card.classList.toggle("edited", isEdited(d));
+  card.querySelector("[data-approve]").textContent = isEdited(d) ? "고친 내용으로 보내기" : "승인하고 보내기";
+  card.querySelectorAll(".note-chip").forEach((c) => c.classList.toggle("on", text.endsWith(MED_NOTE + c.dataset.v)));
+}
+
+function startEdit(id) {
+  const d = S.drafts.find((x) => x.id === id);
+  if (!d) return;
+  edits.set(id, d.content);
+  renderDecisions();
+  const t = document.querySelector(`[data-edit="${id}"], [data-note="${id}"]`);
+  if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+}
+
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (t.dataset.edit) { grow(t); setEdit(+t.dataset.edit, t.value); }
+  if (t.dataset.note) {
+    grow(t);
+    const d = S.drafts.find((x) => x.id === +t.dataset.note);
+    if (d) setEdit(d.id, d.content.split(MED_NOTE)[0] + MED_NOTE + t.value);
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.dataset && e.target.dataset.note) { e.preventDefault(); e.target.blur(); }
+});
+// 글쓰기를 마치면 (포커스가 빠지면) 멈춰 있던 새 상태를 그린다
+document.addEventListener("focusout", (e) => { if (e.target.matches && e.target.matches("#decisions textarea")) setTimeout(() => S && !busy && renderDecisions(), 0); });
 
 function cellHTML(c, fresh) {
   const body = c.bodyHTML || (c.body ? esc(c.body) : "");
@@ -360,6 +428,7 @@ function demoSheet() {
 // ── 입력 ───────────────────────────────────────────
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("button, [data-open], #banner, #backdrop");
+  if (t && t.matches("[data-open]") && Date.now() - lastSwipe < 400) return;
   if (!t) return;
   if (t.id === "backdrop" || t.dataset.close !== undefined) return closeSheet();
   if (t.dataset.tab) return switchTab(t.dataset.tab);
@@ -371,7 +440,15 @@ document.addEventListener("click", async (e) => {
     if (cell) cell.scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
-  if (t.dataset.open) { const id = +t.dataset.open; openMsgs.has(id) ? openMsgs.delete(id) : openMsgs.add(id); t.classList.toggle("open"); return; }
+  if (t.dataset.open) return startEdit(+t.dataset.open);
+  if (t.dataset.chip) {
+    const d = S.drafts.find((x) => x.id === +t.dataset.chip);
+    if (!d) return;
+    const ta = document.querySelector(`[data-note="${d.id}"]`);
+    if (ta) { ta.value = t.dataset.v; grow(ta); }
+    return setEdit(d.id, d.content.split(MED_NOTE)[0] + MED_NOTE + t.dataset.v);
+  }
+  if (t.dataset.revert) { edits.delete(+t.dataset.revert); document.activeElement.blur(); return renderDecisions(); }
   if (t.dataset.approve) return approve(+t.dataset.approve);
   if (t.dataset.reject) return rejectSheet(+t.dataset.reject);
   if (t.dataset.reason) {
@@ -395,8 +472,25 @@ document.addEventListener("click", async (e) => {
 });
 
 async function approve(id) {
-  const r = await act("/api/decide", { draft_id: id, decision: "approve" });
-  if (r) hud("보냈어요");
+  const d = S.drafts.find((x) => x.id === id);
+  const edited = d && isEdited(d);
+  const body = { draft_id: id, decision: "approve" };
+  if (edited) body.content = edits.get(id);
+  if (document.activeElement) document.activeElement.blur();
+  const r = await act("/api/decide", body);
+  if (!r) return;
+  const still = S.drafts.find((x) => x.id === id && x.status === "초안");
+  if (still) {
+    // 고친 글이 검사에 걸리면 보내지 않고 카드에 그대로 남는다
+    const blocked = [...S.log].reverse().flatMap((l) => l.outcomes).find((o) => o.reason_code === "teacher_edit_blocked" && o.details && o.details.draft_id === id);
+    const card = document.querySelector(`.decision[data-draft="${id}"]`);
+    if (card) card.style.transform = "";
+    document.querySelector(`[data-wrap="${id}"]`)?.classList.remove("go-yes", "go-no");
+    hud(blocked ? blocked.reason.replace(/^고친 문장을 보낼 수 없어요: /, "") : "보내지 못했어요", "no");
+    return;
+  }
+  edits.delete(id);
+  hud(edited ? "고쳐서 보냈어요" : "보냈어요");
 }
 
 function switchTab(name) {
@@ -412,9 +506,10 @@ $("#scroller").addEventListener("scroll", (e) => $("#nav").classList.toggle("sol
 
 // 결정 카드 밀기: 오른쪽 = 보내기, 왼쪽 = 거절
 let drag = null;
+let lastSwipe = 0;
 document.addEventListener("pointerdown", (e) => {
   const card = e.target.closest(".decision");
-  if (!card || e.target.closest("button") || busy) return;
+  if (!card || e.target.closest("button, textarea, .note-field") || busy) return;
   drag = { card, wrap: card.parentElement, x: e.clientX, y: e.clientY, dx: 0, on: false, crossed: false };
 });
 document.addEventListener("pointermove", (e) => {
@@ -439,6 +534,7 @@ function endDrag() {
   drag = null;
   card.classList.remove("dragging");
   if (!on) return;
+  lastSwipe = Date.now();
   const id = +card.dataset.draft;
   if (dx > 110) { card.style.transform = "translateX(110%)"; approve(id); return; }
   card.style.transform = "";
