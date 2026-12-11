@@ -82,7 +82,7 @@ def test_same_news_on_second_channel_is_silent_no_ledger_change(make_pipe, store
     })
     assert actions(pipe.process(msg("a", "08:10", MOM_DOYUN, "오늘 하루 쉴게요")))[0] == ("alert", "ledger_changed")
     outs = pipe.process(msg("b", "08:15", KN_DOYUN, "도윤이 오늘 결석합니다", channel="kidsnote"))
-    assert actions(outs) == [("silence", "ledger_unchanged")]
+    assert actions(outs) == [("silence", "already_absent")]
     assert len(store.read_ledger(child="도윤", date=D1)) == 1
 
 

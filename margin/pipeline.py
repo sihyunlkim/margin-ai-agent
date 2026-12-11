@@ -286,6 +286,19 @@ class Pipeline:
                             f"중복: {dup['ts'][11:16]} {dup['channel']} 메시지({dup['id']})와 같은 내용",
                             details={"duplicate_of": dup["id"]})]
 
+        # 2') 이미 결석인 아이의 결석 연락: 장부가 바뀔 수 없으므로 LLM을 부르지 않고 침묵 (속도 + 이유가 분명한 침묵)
+        if mode == ALERT and ev["type"] == "message":
+            row = rules.known_absence(self.store, contact, text, _kdate(ts))
+            if row:
+                ch = self.store.child(row["child_id"])
+                src = self.store.read_message(row["evidence_event_id"]) if row.get("evidence_event_id") else None
+                when = f"{src['ts'][11:16]}부터" if src else "이미"
+                return [Outcome(ev["id"], ts, SILENCE, "already_absent",
+                                f"이미 결석으로 적힌 아이의 결석 연락: {ch['name']} {row['date'][5:]} 출석은 {when} "
+                                f"'{row['content']}' → 장부가 바뀌지 않으니 Claude를 부르지 않고 침묵",
+                                row["child_id"], row["date"], "출석", row["id"],
+                                {"quote": text, "known_from": row.get("evidence_event_id"), "llm_skipped": True})]
+
         # 3) 연결 후 관계자 메시지 → Deep Agent가 깨어난다 (해석 → 장부 → 연쇄 → 초안 → 승인 요청)
         if ev["type"] == "message" and mode == ALERT and self.agent is not None:
             return self.agent.handle(ev, contact)

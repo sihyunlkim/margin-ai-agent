@@ -66,3 +66,33 @@ def pickup_change(store: Store, change: dict) -> dict:
     out.setdefault("deadline", f"{change['date']}T{child['pickup_time']}:00+09:00")
     out["registered"] = is_registered
     return out
+
+
+# ---------------------------------------------------------------------- 코드로 먼저 거르기 (LLM 전에)
+# 결석 연락으로 보이는 말
+ABSENCE_WORDS = re.compile(r"결석|쉴게|쉬겠|쉬어요|쉴께|못\s*가요|못\s*가겠|안\s*보낼|못\s*보낼|안\s*보내요|못\s*보내요")
+# 하나라도 있으면 '같은 결석 소식'이라고 단정하지 않는다 (번복, 시각, 다른 날, 다른 일). 보수적으로 넓게 잡는다.
+CHANGE_WORDS = re.compile(
+    r"늦|지각|등원|도착|갈게|갈께|갈 수|보낼게|보낼께|데리러|하원|약|투약|간식|점심|식사|알레르|원재료|"
+    r"내일|모레|다음|주말|월요일|화요일|수요일|목요일|금요일|\d+\s*시|\d+:\d+|오전|오후|"
+    r"취소|번복|정정|아니|대신|그런데|근데|혹시|괜찮아|나아|내려서|좋아져|\?")
+
+
+def known_absence(store: Store, contact: dict | None, text: str, date: str) -> dict | None:
+    """이미 장부에 '결석'인 아이에 대해 보호자가 다시 보낸 결석 연락이면 그 출석 줄을 돌려준다.
+
+    이 경우 장부가 바뀔 수 없으므로 LLM(메인 에이전트·해석기)을 부르지 않고 침묵한다.
+    판단이 애매하면(번복·시각·다른 날·다른 아이·다른 일 단어) None → 원래대로 에이전트가 본다.
+    """
+    if not contact or not contact.get("child_id") or not text:
+        return None
+    if not ABSENCE_WORDS.search(text) or CHANGE_WORDS.search(text):
+        return None
+    names = {c["id"] for c in mentioned_children(text, store.children())}
+    if names - {contact["child_id"]}:
+        return None   # 다른 아이 이름이 섞이면 코드가 단정하지 않는다
+    rows = [r for r in store.read_ledger(child=contact["child_id"], date=date, item="출석")
+            if r["key"] == "default"]
+    if not rows or rows[0]["status"] == "취소됨" or "결석" not in rows[0]["content"]:
+        return None
+    return rows[0]

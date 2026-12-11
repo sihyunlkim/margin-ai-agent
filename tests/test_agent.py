@@ -118,7 +118,7 @@ def test_duplicate_absence_does_not_wake_analyst_again(agent_pipe, store):
     seed_doyun(pipe)
     pipe.process(msg("a", "08:10", MOM_DOYUN, "오늘 하루 쉴게요"))
     outs = pipe.process(msg("a2", "08:15", MOM_DOYUN, "도윤이 오늘 결석합니다"))
-    assert actions(outs) == [("silence", "ledger_unchanged")]
+    assert actions(outs) == [("silence", "already_absent")]          # 에이전트를 아예 깨우지 않는다
 
 
 # ---------------------------------------------------------------- 하지 않는 일
