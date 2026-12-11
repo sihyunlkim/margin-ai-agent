@@ -101,9 +101,12 @@ def known_absence(store: Store, contact: dict | None, text: str, date: str) -> d
 # ---------------------------------------------------------------------- 모르는 사람 하원: 등록 보호자에게 묻고 답으로 정한다
 RELATIONS = ("외할머니", "외할아버지", "할머니", "할아버지", "외삼촌", "삼촌", "이모부", "이모", "고모부", "고모",
              "숙모", "큰엄마", "큰아빠", "작은엄마", "작은아빠", "언니", "오빠", "누나", "형", "엄마", "아빠")
-REPLY_NO = re.compile(r"아니|안\s*돼|안되|모르는|보내지\s*마|보내지\s*말|절대|그런\s*연락|못\s*가세요|아닙니다")
-REPLY_YES = re.compile(r"^\s*네|맞아요|맞습니다|맞아|보내\s*주세요|보내주세요|괜찮아요|괜찮습니다|가도\s*돼|"
-                       r"데려가도|부탁드려요|그래\s*주세요")
+REPLY_NO = re.compile(r"아니|아뇨|안\s*돼|안되|모르는|보내지\s*마|보내지\s*말|절대|그런\s*연락|못\s*가세요|아닙니다|"
+                      r"아닌데|싫어|^\s*(노|ㄴㄴ)(?![가-힣])")
+REPLY_YES = re.compile(r"^\s*(네+|넵|넹|예|응|ㅇㅇ|ㅇㅋ|오케이|ok|okay)(?![가-힣])|맞아요|맞습니다|맞아|보내\s*주세요|보내주세요|"
+                       r"괜찮아요|괜찮습니다|가도\s*돼|데려가도|데려가셔도|부탁드려요|그래\s*주세요|보내셔도",
+                       re.IGNORECASE)
+OPEN_ASK = ("초안", "승인됨", "전송됨")   # 아직 보내기 전이어도 보호자가 먼저 답할 수 있다 (선생님이 전화로 물었거나 승인이 늦음)
 
 
 def claimed_relation(text: str) -> str | None:
@@ -123,22 +126,31 @@ def primary_guardian(store: Store, child_id: str, exclude: str | None = None) ->
     return None
 
 
-def pickup_reply(store: Store, contact: dict | None, text: str, date: str) -> tuple[dict, bool] | None:
-    """등록 보호자가 '하원 확인' 요청(보낸 것)에 답한 것이면 (보류 중인 하원 줄, 허락 여부).
-    답이 분명하지 않으면(네·아니요가 없거나 둘 다 있거나 다른 이야기가 섞임) None → 에이전트가 본다."""
-    if not contact or not contact.get("child_id") or not text:
+def open_pickup_question(store: Store, contact: dict | None, date: str) -> tuple[dict, dict] | None:
+    """이 보호자에게 열려 있는 '하원 확인' 질문: (보류 중인 하원 줄, 그 확인 요청 초안).
+    초안이 아직 승인 전이어도 열린 질문으로 본다. 선생님이 거절한 질문은 열린 질문이 아니다."""
+    if not contact or not contact.get("child_id"):
         return None
     rows = [r for r in store.read_ledger(child=contact["child_id"], date=date, item="하원")
             if r["key"].startswith("unverified:") and r["status"] == "보류"]
-    if not rows:
+    asks = [(r, d) for d in store.drafts() for r in rows
+            if d["kind"] == "하원_확인" and d["ledger_id"] == r["id"] and d["status"] in OPEN_ASK]
+    return asks[-1] if asks else None
+
+
+def pickup_reply(store: Store, contact: dict | None, text: str, date: str) -> tuple[dict, bool, dict] | None:
+    """등록 보호자가 열려 있는 '하원 확인' 질문에 답한 것이면 (보류 중인 하원 줄, 허락 여부, 질문 초안).
+    "네", "아니요", "네 이모 맞아요. 보내 주세요." 같은 짧은 답도 질문과 이어서 본다.
+    답이 분명하지 않으면(네·아니요가 없거나 둘 다 있거나 다른 이야기가 섞임) None → 에이전트가 질문을 함께 받아서 본다."""
+    if not text:
         return None
-    asked = [r for r in rows if any(d["kind"] == "하원_확인" and d["status"] == "전송됨" and d["ledger_id"] == r["id"]
-                                    for d in store.drafts())]
-    if not asked:
-        return None   # 아직 보호자에게 묻지 않았으면 이 메시지를 답으로 보지 않는다
+    ask = open_pickup_question(store, contact, date)
+    if ask is None:
+        return None   # 보호자에게 물은 적이 없으면 이 메시지를 답으로 보지 않는다
     no, yes = bool(REPLY_NO.search(text)), bool(REPLY_YES.search(text))
     if no == yes:
         return None
     if re.search(r"약|투약|결석|간식|점심|내일", text):
         return None   # 다른 일이 섞이면 코드가 단정하지 않는다
-    return asked[-1], yes
+    row, draft = ask
+    return row, yes, draft

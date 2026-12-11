@@ -255,7 +255,8 @@ LLM이 쓴 이유에는 `sent_snapshots id 1, ledger_id 4`, `근거: e10` 같은
 | 연락처에 없는 발신자 | 내용을 읽지 않고 침묵 (`sender_not_contact`) | `test_non_contact_is_ignored_with_reason` |
 | 같은 아이의 다른 보호자가 60분 안에 출석·하원을 다르게 말함 | 최신 말로 반영하되 "보호자 말이 엇갈림" 알림 (`guardian_conflict`). 같은 보호자의 번복은 해당 없음 | `test_two_guardians_contradicting_is_flagged_to_teacher`, `test_agent_flags_contradicting_guardians` |
 | 모르는 발신자가 우리 반 아이 이름을 언급 | 하원 `보류` + 등록 보호자(엄마 → 아빠 순)에게 "이 분 보내도 되나요" 확인 초안 (승인 후 전송) | `test_unknown_sender_naming_child_needs_guardian_check` |
-| 확인 요청을 받은 보호자의 분명한 네/아니요 답 | 하원 줄 `확인됨`(인계) 또는 `거절됨`(인계 안 함). 애매하거나 다른 이야기가 섞이면 에이전트가 본다 | `test_guardian_reply_settles_held_pickup`, `test_ambiguous_reply_is_left_to_agent` |
+| 확인 요청을 받은 보호자의 분명한 네/아니요 답 ("네", "넵", "아뇨"처럼 짧은 답 포함, 선생님이 질문을 아직 승인하지 않았어도) | 하원 줄 `확인됨`(인계) 또는 `거절됨`(인계 안 함), 알림은 "하원 인계 확인 · 보내도 됨" / "하원 인계 거절 · 보내지 않음". 아직 안 보낸 질문 초안은 닫는다. 애매하거나 다른 이야기가 섞이면 에이전트가 열린 질문(`open_question`)을 함께 받아서 본다 | `test_guardian_reply_settles_held_pickup`, `test_short_replies_are_linked_to_open_question`, `test_reply_before_question_is_sent_still_settles_and_closes_question`, `test_ambiguous_reply_is_left_to_agent` |
+| 하원 줄이 취소·거절로 바뀜 (에이전트가 쓴 경우 포함) | 알림 문구는 항상 "하원 인계 거절 · 보내지 않음" (`pickup_refused`). "하원 → 할머니 인계"처럼 허락으로 읽히지 않게 | `test_agent_written_cancelled_pickup_is_worded_as_refusal` |
 | 같은 날 같은 관계자가 같은 내용 재전송 (채널 무관) | 침묵 (`duplicate_message`) | `test_exact_resend_is_silent_duplicate` |
 | 다른 말로 같은 소식 (카톡 + 키즈노트) | 장부 변화 없음 → 침묵 (`ledger_unchanged`) | `test_same_news_on_second_channel_is_silent_no_ledger_change` |
 | 첫 연결 전 이력 | 장부에 기준선으로만, 알림 없음 | `test_baseline_sends_no_alerts` |

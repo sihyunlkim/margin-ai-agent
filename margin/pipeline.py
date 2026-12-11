@@ -119,6 +119,10 @@ def ledger_outcome(store: Store, event_id: str, ts: str, ch: dict, res: dict, mo
         return Outcome(event_id, ts, mode, "cascade_change",
                        f"연쇄 반영: {lb} '{before.get('content')}'({before.get('status')}) → "
                        f"'{row['content']}'({row['status']}) · {cascade_why}", *where, details)
+    if ch.get("item") == "하원" and row["status"] in ("취소됨", "거절됨"):
+        # "하원 → 할머니 인계"처럼 보내도 된다는 뜻으로 읽히지 않게 (안전 문제)
+        return Outcome(event_id, ts, mode, "pickup_refused",
+                       f"하원 인계 거절 · 보내지 않음: {lb} · {row['content']} ({row['status']})", *where, details)
     prev = before.get("content")
     if prev and prev != row["content"]:   # 번복: "출석 → 출석"처럼 보이지 않게 이전 값을 함께 쓴다
         return Outcome(event_id, ts, mode, "ledger_changed", f"장부 변경: {lb} · {prev} → {row['content']}",
@@ -373,7 +377,7 @@ class Pipeline:
                                date=_kdate(ev["ts"]), ledger_id=ledger_id, event_id=ev["id"], at=ev["ts"])
         return [draft_outcome(ev, d)]
 
-    def _apply_pickup_reply(self, ev: dict, contact: dict, text: str, row: dict, yes: bool) -> list[Outcome]:
+    def _apply_pickup_reply(self, ev: dict, contact: dict, text: str, row: dict, yes: bool, ask: dict) -> list[Outcome]:
         ts = ev["ts"]
         caller = row["content"].split("등록되지 않은 발신자", 1)[-1].strip()
         asked = self.store.read_message(row["evidence_event_id"]) if row.get("evidence_event_id") else None
@@ -381,17 +385,27 @@ class Pipeline:
         kid = self.store.child(row["child_id"])["name"]
         if yes:
             content, status, code = f"{who} 인계 ({caller}) · {contact['name']} 확인함", "확인됨", "pickup_confirmed_by_guardian"
-            why = f"{contact['name']}가 확인함 → {kid} {who}에게 인계해도 됨 ({caller})"
+            why = (f"하원 인계 확인 · 보내도 됨: {kid}{_obj(kid)} {who}({caller})에게 — "
+                   f"{contact['name']} 답장 \"{text.strip()}\"")
         else:
             content, status, code = f"인계 안 함: {who}라고 한 분({caller}) · {contact['name']}가 거절", "거절됨", \
                 "pickup_denied_by_guardian"
-            why = f"{contact['name']}가 거절함 → {kid}{_obj(kid)} {who}라고 한 분({caller})에게 보내지 마세요"
+            why = (f"하원 인계 거절 · 보내지 않음: {kid}{_obj(kid)} {who}라고 한 분({caller})에게 보내지 마세요 — "
+                   f"{contact['name']} 답장 \"{text.strip()}\"")
         res = self.store.update_ledger(row["child_id"], row["date"], "하원", content, status, key=row["key"],
                                        deadline=row["deadline"], evidence_event_id=ev["id"], evidence_quote=text.strip(),
                                        at=ts)
-        return [Outcome(ev["id"], ts, ALERT, code, f"하원 확인 답장: {why}", row["child_id"], row["date"], "하원",
-                        res["ledger_id"], {"quote": text, "from": contact["name"], "before": row["content"],
-                                           "content": content, "status": status})]
+        details = {"quote": text, "from": contact["name"], "before": row["content"], "content": content,
+                   "status": status, "question_draft_id": ask["id"]}
+        outs = [Outcome(ev["id"], ts, ALERT, code, why, row["child_id"], row["date"], "하원", res["ledger_id"], details)]
+        if ask["status"] != "전송됨":
+            # 질문을 보내기 전에 보호자가 먼저 답함 → 이미 답을 받은 질문을 선생님이 승인해 보내지 않게 닫는다
+            self.store.set_draft(ask["id"], status="취소됨", decided_at=ts,
+                                 decision_reason=f"보호자가 먼저 답함 ({ev['id']})")
+            outs.append(Outcome(ev["id"], ts, RECORD, "question_answered_before_send",
+                                f"확인 요청 초안 {ask['id']}은 보내지 않고 닫음: {contact['name']}가 먼저 답함",
+                                row["child_id"], row["date"], "하원", res["ledger_id"], {"draft_id": ask["id"]}))
+        return outs
 
     def _on_teacher_action(self, ev: dict, *_):
         ts, child = ev["ts"], ev["child"]
