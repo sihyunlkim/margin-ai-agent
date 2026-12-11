@@ -7,22 +7,22 @@
 <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
 <style>
   /* 영상용 한 화면: 왼쪽은 선생님이 보는 폰, 오른쪽은 Margin이 읽고 판단한 공책. 둘은 같은 장부를 본다. */
-  :root { --ink: #1c2740; --paper: #edf0f5; --highlight: #ffe15a; --pencil: #8a93a5; }
+  :root { --ink: #1c1c1e; --paper: #f2f2f7; --highlight: #ffcc00; --pencil: rgba(60,60,67,.42); --edge: #e5e5ea; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
-    font-family: "IBM Plex Sans KR", "Apple SD Gothic Neo", system-ui, sans-serif; color: var(--ink);
-    background: radial-gradient(1200px 700px at 12% 40%, #ffffff 0%, var(--paper) 60%);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; color: var(--ink);
+    background: var(--paper);
     display: grid; grid-template-columns: 500px 1fr; grid-template-rows: auto 1fr; height: 100vh; overflow: hidden;
   }
   .score { grid-column: 1 / -1; display: grid; grid-template-columns: 500px 1fr; align-items: end; padding: 18px 28px 10px; }
   .side { display: flex; align-items: baseline; gap: 12px; }
-  .side .n { font-family: "Gowun Batang", serif; font-size: 56px; line-height: 1; font-variant-numeric: tabular-nums; }
-  .side .t { font-size: 16px; color: #44506a; line-height: 1.35; }
-  .side .t b { color: var(--ink); }
+  .side .n { font-family: -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif; font-weight: 800; letter-spacing: -0.03em; font-size: 58px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .side .t { font-size: 16px; color: rgba(60,60,67,.68); font-weight: 500; line-height: 1.35; }
+  .side .t b { color: var(--ink); font-weight: 800; }
   .phone-side .n { position: relative; z-index: 0; }
   .phone-side .n::after { content: ""; position: absolute; left: -4px; right: -4px; bottom: 6px; height: 16px; background: var(--highlight); z-index: -1; border-radius: 3px; }
   .note-side { padding-left: 8px; gap: 28px; }
@@ -33,14 +33,14 @@
   .phone {
     width: 412px; height: 868px; max-height: calc(100vh - 120px); aspect-ratio: 412 / 868;
     border-radius: 62px; padding: 11px; background: linear-gradient(145deg, #2b2f38, #0d0f14);
-    box-shadow: 0 0 0 2px #4a4f5c inset, 0 40px 80px -30px rgba(28, 39, 64, .55), 0 12px 24px -12px rgba(0,0,0,.35);
+    box-shadow: 0 0 0 2px #4a4f5c inset, 0 40px 80px -30px rgba(0, 0, 0, .35);
     position: relative;
   }
   .phone::before, .phone::after { content: ""; position: absolute; width: 4px; border-radius: 2px; background: #2b2f38; left: -4px; }
   .phone::before { top: 170px; height: 60px; } .phone::after { top: 250px; height: 60px; }
   .phone iframe { width: 100%; height: 100%; border: 0; border-radius: 52px; background: #f2f2f7; display: block; }
   .note-wrap { min-width: 0; min-height: 0; padding: 0 20px 18px 8px; }
-  .note-frame { width: 100%; height: 100%; border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px -30px rgba(28, 39, 64, .5); background: #fff; position: relative; }
+  .note-frame { width: 100%; height: 100%; border-radius: 18px; overflow: hidden; border: 0; box-shadow: 0 30px 60px -34px rgba(0, 0, 0, .3); background: #f2f2f7; position: relative; }
   .note-frame iframe { border: 0; width: calc(100% / var(--s)); height: calc(100% / var(--s)); transform: scale(var(--s)); transform-origin: 0 0; display: block; }
   .vs { font-size: 13px; color: var(--pencil); margin-bottom: 4px; }
 </style>
