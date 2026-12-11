@@ -581,4 +581,24 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.classList?.contains("row")) e.target.click();
 });
 
-api("/api/state").then((s) => { S = s; render(Infinity); }).catch((e) => toast(e.message, true));
+// 다른 화면(선생님 폰, 나란히 보기)에서 승인·재생해도 이 공책이 따라가도록 상태를 가끔 확인한다
+async function follow() {
+  for (;;) {
+    await sleep(1500);
+    if (busy || document.hidden || !S) continue;
+    try {
+      const s = await api("/api/state");
+      if (s.job) {          // 다른 화면이 시작한 판단: 생각 중 표시를 같이 보여 준다
+        const startSeq = S.log.length;
+        S = s; showThinking(true);
+        while (S.job) { await sleep(450); S = await api("/api/state"); renderThinking(); }
+        showThinking(false); render(startSeq);
+      } else if (s.version !== S.version) {
+        const startSeq = s.version.split(":")[0] === String(S.version).split(":")[0] ? S.log.length : 0;
+        S = s; render(startSeq);
+      }
+    } catch { /* 잠깐 끊겨도 다음에 */ }
+  }
+}
+
+api("/api/state").then((s) => { S = s; render(Infinity); follow(); }).catch((e) => toast(e.message, true));

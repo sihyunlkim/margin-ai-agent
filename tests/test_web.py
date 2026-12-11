@@ -171,3 +171,35 @@ def test_live_job_steps_carry_args_for_summaries():
     assert s["args"]["item"] == "출석" and s["done"]
     long = web.live_step({"tool": web.THOUGHT, "kind": "thinking", "sub": False, "text": "가" * 2000, "output": None})
     assert len(long["text"]) <= 701 and long["text"].startswith("…")
+
+
+def test_teacher_phone_split_and_pwa_files_are_served():
+    """선생님 폰(/teacher), 영상용 나란히 보기(/split), 홈 화면 추가에 필요한 파일."""
+    demo = web.Demo("offline")
+    srv = web.QuietServer(("127.0.0.1", 0), web.make_handler(demo))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        teacher = urllib.request.urlopen(base + "/teacher").read().decode()
+        assert 'rel="manifest"' in teacher and "teacher.js" in teacher and "apple-touch-icon" in teacher
+        assert "/teacher?frame=1" in urllib.request.urlopen(base + "/split").read().decode()
+        r = urllib.request.urlopen(base + "/manifest.webmanifest")
+        assert r.headers["Content-Type"].startswith("application/manifest+json")
+        manifest = json.loads(r.read())
+        assert manifest["start_url"] == "/teacher" and manifest["display"] == "standalone"
+        for icon in manifest["icons"]:
+            assert urllib.request.urlopen(base + icon["src"]).status == 200
+        assert b"/api/" in urllib.request.urlopen(base + "/sw.js").read()   # 서비스 워커: 화면은 캐시, 상태는 항상 서버
+    finally:
+        srv.shutdown()
+
+
+def test_state_version_lets_other_screens_follow():
+    """공책과 폰이 같은 장부를 보도록: 판단·리셋마다 version이 바뀐다."""
+    d = web.Demo("offline")
+    v0 = d.state()["version"]
+    d.step("one")
+    v1 = d.state()["version"]
+    assert v1 != v0
+    d.reset()
+    assert d.state()["version"] not in (v0, v1)
