@@ -391,3 +391,23 @@ button.rem-main:active { opacity: .55; }
 .ico { border-radius: 10px; }
 .cell.conflict { background: var(--coral-soft); }
 .day-head h2 { font-weight: 700; font-size: 22px; letter-spacing: -0.01em; }
+
+/* ── 실행 취소 알림 (탭 바 바로 위) ── */
+.toast {
+  position: fixed; z-index: 60; left: 12px; right: 12px; bottom: calc(50px + var(--bottom) + 10px);
+  display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 6px 6px 16px; border-radius: 14px;
+  background: rgba(44, 44, 46, .94); color: #fff; font-size: 15px;
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .45);
+  transform: translateY(16px); opacity: 0; transition: transform .3s var(--spring), opacity .2s;
+}
+.toast.show { transform: none; opacity: 1; }
+.toast[hidden] { display: none; }
+.toast span { flex: 1; min-width: 0; }
+.toast button { color: #64d2ff; font-weight: 600; font-size: 15px; padding: 9px 12px; border-radius: 10px; white-space: nowrap; }
+.toast button:active { background: rgba(255, 255, 255, .12); }
+@media (min-width: 700px) {
+  body:not(.framed) .toast { left: 50%; right: auto; width: 406px; margin-left: -203px; }
+}
+.hud.wide { width: 220px; height: auto; min-height: 150px; margin-left: -110px; padding: 18px 16px; }
+.hud span { text-align: center; line-height: 1.35; }
+.hud.wide span { font-size: 15px; }

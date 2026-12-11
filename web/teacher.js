@@ -404,8 +404,8 @@ function remRow(r, day, today) {
   else if (r.status === "취소됨") flag = `<span class="flag">취소</span>`;
   else if (r.item === "대체식" && kidAllergy.length) flag = `<span class="flag allergy">${esc(kidAllergy.join("·"))} 알레르기</span>`;
   const circle = cancel ? `<span class="circle off" aria-hidden="true"></span>`
-    : `<button class="circle${done ? " on" : ""}${future && !done ? " future" : ""}" data-check="${r.id}" data-day="${day}" ${done ? "disabled" : ""}
-         aria-label="${esc(kidName(r.child_id))} ${esc(r.item)} ${done ? "완료됨" : "완료로 체크"}"></button>`;
+    : `<button class="circle${done ? " on" : ""}${future && !done ? " future" : ""}" data-check="${r.id}" data-day="${day}"${done ? ` data-done="1"` : ""}
+         aria-label="${esc(kidName(r.child_id))} ${esc(r.item)} ${done ? "완료됨, 누르면 체크 해제" : "완료로 체크"}"></button>`;
   return `<div class="rem ${cls}${done ? " done" : ""}${cancel ? " cancel" : ""}" data-lid="${r.id}">${circle}
     <button class="rem-main" data-row="${r.id}" aria-label="${esc(kidName(r.child_id))} ${esc(r.item)} 고치기"><div class="rem-title">${title}${flag}${r.source === "teacher" ? `<span class="flag mine">직접 고침</span>` : ""}</div><div class="rem-sub">${esc(r.content)}</div></button>
     ${tm ? `<time class="${late ? "late" : ""}">${tm}</time>` : "<span></span>"}</div>`;
@@ -427,13 +427,14 @@ function renderDays(today) {
         : `<div class="rem empty-row"><span class="circle blank"></span><div class="rem-main"><div class="rem-title">아직 할 일이 없어요</div></div><span></span></div>`}
       <button class="rem-add" data-add="${day}"><span class="plus" aria-hidden="true"></span>새로운 할 일</button>
     </section>`;
-  }).join("") + `<p class="days-foot">동그라미를 누르면 장부에 ‘완료’로 기록돼요. 줄을 누르면 직접 고칠 수 있고, 선생님이 고친 내용은 Margin이 덮어쓰지 않아요. 투약을 체크하면 투약보고서 초안이 만들어지고, 승인해야 보내져요. 내일·모레 일은 그날 체크할 수 있어요.</p>`;
+  }).join("") + `<p class="days-foot">동그라미를 누르면 장부에 ‘완료’로 기록되고, 다시 누르면 체크가 풀려요. 줄을 누르면 직접 고칠 수 있고, 선생님이 고친 내용은 Margin이 덮어쓰지 않아요. 투약을 체크하면 투약보고서 초안이 만들어지고, 승인해야 보내져요. 내일·모레 일은 그날 체크할 수 있어요.</p>`;
   const b = $("#daysBadge");
   b.hidden = !open; b.textContent = open;
 }
 
 async function check(btn) {
   const id = +btn.dataset.check;
+  if (btn.dataset.done) return uncheck(btn, id);
   if (btn.dataset.day > S.clock.slice(0, 10)) { hud("그날이 되면 체크할 수 있어요", "no"); return; }
   checking.add(id);
   btn.classList.add("on", "pop");
@@ -444,7 +445,56 @@ async function check(btn) {
   render();
   if (!r) return;
   const row = S.ledger.find((x) => x.id === id);
-  if (row && row.status === "완료") hud(row.item === "투약" ? "완료 · 보고서 초안을 만들었어요" : "완료로 기록했어요");
+  if (row && row.status === "완료") undoToast(row.item === "투약" ? "완료 · 투약보고서 초안을 만들었어요" : "완료로 기록했어요", r);
+}
+
+// ── 되돌리기 (실행 취소) ─────────────────────────────
+// 체크된 동그라미를 다시 누르면 체크 해제. 체크·수정·삭제·승인·거절 뒤에는 몇 초 동안 아래에 '실행 취소'.
+async function uncheck(btn, id) {
+  checking.add(id);
+  btn.classList.remove("on");
+  btn.closest(".rem").classList.remove("done");
+  if (navigator.vibrate) navigator.vibrate(8);
+  const r = await act("/api/undo", { ledger_id: id });
+  checking.delete(id);
+  render();
+  afterUndo(r);
+}
+
+function undoToast(text, r) {
+  const ev = r && S.log[r.from_seq] && S.log[r.from_seq].event;
+  const t = $("#toast");
+  t.innerHTML = `<span>${esc(text)}</span>${ev ? `<button data-undo="${esc(ev.id)}">실행 취소</button>` : ""}`;
+  t.hidden = false;
+  requestAnimationFrame(() => t.classList.add("show"));
+  clearTimeout(undoToast.t);
+  undoToast.t = setTimeout(hideToast, 5000);
+}
+function hideToast() {
+  const t = $("#toast");
+  t.classList.remove("show");
+  clearTimeout(undoToast.t);
+  setTimeout(() => { if (!t.classList.contains("show")) t.hidden = true; }, 250);
+}
+
+async function undoEvent(id) {
+  hideToast();
+  afterUndo(await act("/api/undo", { event_id: id }));
+}
+
+function afterUndo(r) {
+  if (!r) return;
+  const outs = S.log.slice(r.from_seq ?? S.log.length).flatMap((l) => l.outcomes);
+  const blocked = outs.find((o) => o.reason_code === "undo_blocked");
+  if (blocked) return hud("그 뒤로 또 바뀐 일이라 되돌리지 않았어요", "no");
+  if (outs.some((o) => o.reason_code === "undo_after_sent")) {
+    switchTab("alerts");
+    return hud("이미 보낸 건 되돌릴 수 없어요 · 정정 안내 초안을 만들었어요", "no");
+  }
+  const u = outs.find((o) => o.reason_code === "teacher_undo");
+  const d = (u && u.details) || {};
+  hud(d.withdrawn && d.withdrawn.length ? "되돌렸어요 · 보고서 초안도 거뒀어요"
+    : d.reopened && d.reopened.length ? "되돌렸어요 · 다시 승인 대기예요" : "되돌렸어요");
 }
 
 // ── 할 일 직접 고치기 (선생님 수동 수정) ─────────────────
@@ -506,7 +556,8 @@ async function afterEdit(r, okText) {
   if (!r) return;
   const outs = S.log.slice(r.from_seq ?? S.log.length).flatMap((l) => l.outcomes);
   const held = outs.find((o) => o.action === "pending");
-  hud(held ? held.reason.split(":")[0].replace(/ →.*$/, "") : okText, held ? "no" : "ok");
+  if (held) hud(held.reason.split(":")[0].replace(/ →.*$/, ""), "no");
+  else undoToast(okText, r);
 }
 
 // ── 배너·HUD·시트 ───────────────────────────────────
@@ -526,8 +577,8 @@ function banner(c, more) {
 function hud(text, kind = "ok") {
   const h = $("#hud");
   const icon = kind === "ok" ? '<path d="M14 29l10 10 19-21"/>' : '<path d="M18 18l20 20M38 18 18 38"/>';
-  h.className = `hud ${kind}`;
-  h.innerHTML = `<svg viewBox="0 0 56 56">${icon}</svg><span>${esc(text)}</span>`;
+  h.className = `hud ${kind}${text.length > 14 ? " wide" : ""}`;
+  h.innerHTML = `<svg viewBox="0 0 56 56">${icon}</svg><span>${esc(text).replace(" · ", "<br>")}</span>`;
   h.hidden = false;
   clearTimeout(hud.t);
   hud.t = setTimeout(() => (h.hidden = true), kind === "ok" ? 1300 : 2600);
@@ -598,6 +649,7 @@ document.addEventListener("click", async (e) => {
   }
   if (t.dataset.revert) { edits.delete(+t.dataset.revert); document.activeElement.blur(); return renderDecisions(); }
   if (t.dataset.check) return check(t);
+  if (t.dataset.undo) return undoEvent(t.dataset.undo);
   if (t.dataset.row) return rowSheet(+t.dataset.row);
   if (t.dataset.add) return rowSheet(null, t.dataset.add);
   if (t.dataset.segv !== undefined) {
@@ -605,7 +657,7 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (t.dataset.saveRow !== undefined) return saveRow(t);
-  if (t.dataset.deleteRow) { closeSheet(); return afterEdit(await act("/api/edit", { op: "delete", ledger_id: +t.dataset.deleteRow }), "삭제했어요 (취소로 남겨 둬요)"); }
+  if (t.dataset.deleteRow) { closeSheet(); return afterEdit(await act("/api/edit", { op: "delete", ledger_id: +t.dataset.deleteRow }), "삭제했어요"); }
   if (t.dataset.approve) return approve(+t.dataset.approve);
   if (t.dataset.reject) return rejectSheet(+t.dataset.reject);
   if (t.dataset.reason) {
@@ -617,7 +669,7 @@ document.addEventListener("click", async (e) => {
     const picked = document.querySelector('.reason[aria-checked="true"]');
     closeSheet();
     const r = await act("/api/decide", { draft_id: +t.dataset.confirmReject, decision: "reject", reason: typed || (picked && picked.dataset.reason) || null });
-    if (r) hud("보내지 않을게요", "no");
+    if (r) undoToast("보내지 않을게요", r);
     return;
   }
   if (t.dataset.demo) {
@@ -647,7 +699,7 @@ async function approve(id) {
     return;
   }
   edits.delete(id);
-  hud(edited ? "고쳐서 보냈어요" : "보냈어요");
+  undoToast(edited ? "고쳐서 보냈어요" : "보냈어요", r);
 }
 
 function switchTab(name) {

@@ -229,6 +229,7 @@ class Pipeline:
             "teacher_sent": self._on_teacher_sent,
             "teacher_decision": self._on_teacher_decision,
             "teacher_edit": self._on_teacher_edit,
+            "teacher_undo": self._on_teacher_undo,
         }.get(ev["type"])
         if handler is None:
             outs = [Outcome(ev["id"], ts, SILENCE, "unknown_event_type", f"알 수 없는 이벤트 종류: {ev['type']}")]
@@ -487,6 +488,83 @@ class Pipeline:
                         f"선생님 수동 {verb}: {lb} · {change}", cid, date, item, res["ledger_id"], details)]
         if code:
             outs.append(Outcome(ev["id"], ts, PENDING, code, f"{why}: {lb}", cid, date, item, res["ledger_id"], details))
+        return outs
+
+    def _on_teacher_undo(self, ev: dict, *_):
+        """선생님 되돌림 (실행 취소): 선생님이 한 체크·수정·삭제·승인·거절 하나를 그 전으로.
+
+        - 장부 줄은 그 일 전 모습으로 돌린다 (그 일이 만든 줄이면 지운다). 그 뒤에 다른 일로 또 바뀐 줄이면
+          조용히 덮어쓰지 않고 되돌리지 않는다 (undo_blocked).
+        - 그 일로 생긴 초안이 아직 승인 대기면 회수한다 (예: 투약 체크 → 투약보고서 초안).
+        - 거절은 되돌리면 다시 승인 대기로 돌아온다 ('다시 묻지 않음'도 풀린다).
+        - 이미 보낸 것은 되돌릴 수 없다: 그렇다고 알리고, 받은 사람에게 보낼 정정 초안을 만든다 (승인 후 전송)."""
+        ts, tgt = ev["ts"], ev["target"]
+        tid, ttype = tgt["id"], tgt["type"]
+        hist = self.store.history_of_event(tid)
+        rows: dict[int, dict] = {}
+        for h in hist:
+            r = rows.setdefault(h["ledger_id"], {"before": h["before"], "after": h["after"]})
+            r["after"] = h["after"]
+        for lid, r in rows.items():   # 그 뒤로 또 바뀐 줄은 되돌리지 않는다
+            cur = self.store.ledger_row(lid)
+            want = r["after"]
+            same = (cur is None and want is None) or (cur and want and all(
+                cur[k] == want[k] for k in ("content", "status", "deadline")))
+            if not same:
+                lb = label(self.store, cur or want or r["before"])
+                return [Outcome(ev["id"], ts, PENDING, "undo_blocked",
+                                f"그 뒤로 또 바뀐 일이라 되돌리지 않았어요: {lb} (지금: {(cur or {}).get('content')})",
+                                (cur or want)["child_id"], (cur or want)["date"], (cur or want)["item"], lid,
+                                {"target": tid})]
+        outs, restored, withdrawn, reopened, sent = [], [], [], [], []
+        for lid, r in rows.items():
+            res = self.store.restore_ledger(lid, r["before"], at=ts, event_id=ev["id"])
+            row = res["before"] or {}
+            restored.append({"ledger_id": lid, "label": label(self.store, row), "from": row.get("content"),
+                             "from_status": row.get("status"),
+                             "to": (r["before"] or {}).get("content"), "to_status": (r["before"] or {}).get("status")})
+        for d in self.store.drafts():
+            if d["event_id"] != tid:
+                continue
+            if d["status"] == "초안":
+                self.store.set_draft(d["id"], status="취소됨", decided_at=ts, decision_reason=f"선생님 되돌림 ({ev['id']})")
+                withdrawn.append(d)
+            elif d["status"] in ("승인됨", "전송됨"):
+                sent.append(d)
+        if ttype == "teacher_decision":
+            d = self.store.draft(tgt["draft"]["id"])
+            if d and d["status"] == "거절됨":
+                self.store.set_draft(d["id"], status="초안", decided_at=None, decision_reason=None)
+                reopened.append(d)
+            elif d and d["status"] in ("승인됨", "전송됨"):
+                sent.append(d)
+        what = {"teacher_action": "체크", "teacher_edit": {"add": "추가", "delete": "삭제"}.get(tgt.get("op"), "수정"),
+                "teacher_decision": "승인" if tgt.get("decision") == "approve" else "거절"}.get(ttype, ttype)
+        first = restored[0] if restored else None
+        cid = (self.store.ledger_row(first["ledger_id"]) or {}).get("child_id") if first else None
+        bits = [f"{x['label']} {x['from']}({x['from_status']}) → " +
+                (f"{x['to']}({x['to_status']})" if x["to"] is not None else "줄 지움") for x in restored]
+        bits += [f"{d['recipient']}에게 보낼 {d['kind']} 초안 회수" for d in withdrawn]
+        bits += [f"{d['recipient']}에게 보낼 {d['kind']} 다시 승인 대기" for d in reopened]
+        outs.append(Outcome(ev["id"], ts, RECORD, "teacher_undo",
+                            f"선생님 되돌림 ({what}): " + (" · ".join(bits) or ("이미 보낸 것은 그대로예요" if sent else "바뀐 것 없음")),
+                            cid, first and (self.store.ledger_row(first["ledger_id"]) or {}).get("date"), None,
+                            first and first["ledger_id"],
+                            {"target": tid, "target_type": ttype, "what": what, "restored": restored,
+                             "withdrawn": [d["id"] for d in withdrawn], "reopened": [d["id"] for d in reopened]}))
+        for d in sent:   # 보낸 것은 되돌릴 수 없다 → 정정 초안
+            md = (d["date"] or ts[:10])[5:].replace("-", "/")
+            name = self.store.child(d["child_id"])["name"] if d["child_id"] and d["child_id"] != CLASS_CHILD else ""
+            text = (f"앞서 보내 드린 {md} {name} {d['kind'].replace('_', ' ')} 건은 선생님 착오로 잘못 보내 드렸어요. "
+                    f"확인해서 다시 알려 드릴게요.").replace("  ", " ")
+            nd = self.drafter.draft(recipient=d["recipient"], kind="안내", facts=text, child=d["child_id"],
+                                    date=d["date"], event_id=ev["id"], at=ts)
+            outs.append(Outcome(ev["id"], ts, PENDING, "undo_after_sent",
+                                f"이미 보낸 것은 되돌릴 수 없어요: {d['recipient']}에게 보낸 {d['kind']} → 정정 안내 초안을 만들었어요",
+                                d["child_id"], d["date"], None, d["ledger_id"],
+                                {"target": tid, "sent_draft_id": d["id"]}))
+            if nd.get("result") == "drafted":
+                outs.append(self._draft_outcome(ev, nd))
         return outs
 
     def _draft_outcome(self, ev: dict, d: dict) -> Outcome:
