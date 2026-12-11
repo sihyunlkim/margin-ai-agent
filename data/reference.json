@@ -87,7 +87,12 @@
      "contact_id": "g-c04-dad"
     }
    ],
-   "allergies": []
+   "allergies": [
+    {
+     "allergen": "우유",
+     "note": ""
+    }
+   ]
   },
   {
    "id": "c05",

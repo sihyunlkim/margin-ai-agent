@@ -7,30 +7,113 @@
 
 LangChain KR Deep Agents 해커톤 제출작. **모든 데이터는 합성 데이터, 가명이다.**
 
-## 지금 단계 (1단계: 장부 + 리플레이, LLM 없음)
+## 구성 (2단계: Deep Agent)
+
+```
+이벤트 ─▶ 코드 필터 (관계자? 중복? 연결 전 기준 이력?) ─▶ 침묵 + 이유 기록
+                │ 통과한 관계자 메시지
+                ▼
+        메인 에이전트 (create_deep_agent, Claude Opus 5.5)
+          write_todos → interpret_message → update_ledger ──▶ no_change면 침묵
+                │ 출석 변경·번복이면
+                ▼
+          task → correction-analyst (서브에이전트 1개, 읽기 전용)
+                   read_ledger · search_decisions · read_message 로 이전 결정 탐색
+                   → 결정별 cancel / restore / reconfirm / keep + 원문 인용
+                │
+          update_ledger(cascade) → draft_message → send_message ──▶ interrupt_on: 선생님 승인 대기
+                                                                     │ teacher_decision 이벤트
+                                                                     ▼
+                                                     승인 → 전송 + 보낸 스냅샷 / 거절 → 안 보냄, 다시 안 물음
+```
 
 | 구성 | 파일 |
 | --- | --- |
-| SQLite 장부 | `margin/store.py` |
-| 이벤트 파이프라인 (관계자 필터 → 중복 → 해석 → 장부 갱신) | `margin/pipeline.py` |
-| 결정론적 규칙 (아이 이름 언급, 투약의뢰서 필수 항목, 하원 보호자 대조) | `margin/rules.py` |
-| 2단계 Deep Agent용 도구 | `margin/tools.py` |
+| 메인 에이전트 + `correction-analyst` + 도구 + 승인 흐름 | `margin/agent.py` |
+| `interpret_message` (구조화 출력 LLM 호출, 녹화본 우선) | `margin/interpret.py` |
+| `draft_message` / 전송 (투약보고서 고정 양식, 승인 검사, 보낸 스냅샷) | `margin/drafts.py` |
+| 하지 않는 일 (코드 가드) | `margin/guards.py` |
+| 오프라인 정책 모델 (API 키 없이 같은 그래프를 돌리는 LLM 대역) | `margin/offline.py` |
+| 모델 설정 (Opus 5.5 / Haiku 5.5) | `margin/models.py` |
+| SQLite 장부 / 파이프라인 / 결정론적 규칙 (1단계) | `margin/store.py`, `margin/pipeline.py`, `margin/rules.py` |
 | 리플레이 CLI | `replay.py` |
 | 기준 정보 / 이벤트 / 해석 녹화본 | `data/reference.json`, `data/events.jsonl`, `data/interpretations.json` |
 
 ### 실행
 
 ```bash
-python replay.py                 # 12/13(연결 전 이력) ~ 12/16, 이벤트 39개 재생
+pip install -e ".[dev]"
+
+python replay.py                 # 12/13(연결 전 이력) ~ 12/16, 이벤트 52개. 오프라인 정책 모델 (API 키 불필요)
 python replay.py --quiet         # 알림만
-python replay.py --inject "010-7777-1234: 서아 오늘 제가 데리러 가요" --at 2026-12-14T08:30
-python replay.py --inject "시우 엄마: 오늘 일찍 데리러 갈게요"   # 연락처 이름도 발신자로 가능
+python replay.py --agent none    # 에이전트 없이 1단계 코드 경로만 (연쇄 없음)
 python replay.py --db margin.db  # 장부를 파일로 남겨 sqlite3로 열어보기
 
-pip install pytest && python -m pytest
+# Claude로 실제 실행 (메인·정정 분석가·해석 = claude-opus-5-5, 문장 다듬기 = claude-haiku-5-5)
+export ANTHROPIC_API_KEY=...
+export LANGSMITH_TRACING=true LANGSMITH_API_KEY=... LANGSMITH_PROJECT=margin   # 추적 (선택)
+python replay.py --agent live
+python replay.py --agent live --inject "010-0000-1104: 오늘 도윤이 할머니가 데리러 가요" --at 2026-12-14T10:30
+
+python -m pytest                 # 52개, API 키 없이 돈다. live 3개는 키가 있을 때만
+python -m pytest -m live         # 실제 Claude 테스트만
 ```
 
-의존성은 표준 라이브러리뿐이다 (테스트만 pytest).
+`--inject`는 같은 파이프라인을 탄다. 녹화본에 없는 새 문장은 `interpret_message`가 Claude를 부르므로 `--agent live`가 필요하다. 키가 없으면 `대기`(해석기 없음)로 남는다.
+
+### 오프라인 정책 모델에 대해 (정직하게)
+
+`--agent offline`(기본)과 테스트는 실제 `create_deep_agent` 그래프, 도구, 서브에이전트, `interrupt_on`, 체크포인터, 코드 가드를 그대로 쓴다.
+바뀌는 것은 **"다음에 어떤 도구를 부를지 고르는 LLM"** 하나뿐이다. 그 자리에 `margin/offline.py`의 정책 함수(시스템 프롬프트에 적힌 절차를 코드로 옮긴 것)가 들어간다.
+그래서 리플레이가 결정론적이고 키 없이 재현된다. 실제 판단 품질은 `--agent live`와 `tests/test_live.py`로 확인한다.
+
+### 모델 배치
+
+| 역할 | 모델 | 비고 |
+| --- | --- | --- |
+| 메인 에이전트, `correction-analyst`, `interpret_message` | `claude-opus-5-5` | effort high, 구조화 출력은 `method="json_schema"` (Opus 5.5는 강제 tool_choice를 받지 않음) |
+| `draft_message` 문장 다듬기 | `claude-haiku-5-5` | 사실만. 투약보고서는 LLM 없이 고정 양식 |
+
+`MARGIN_HIGH_MODEL`, `MARGIN_LOW_MODEL` 환경 변수로 바꿀 수 있다. 이 모델들은 `temperature`를 받지 않으므로 재현성은 녹화본(카세트)과 오프라인 정책 모델로 확보한다.
+
+### 리플레이에서 보이는 연쇄 (12/14 도윤)
+
+```
+08:10 ▸ e06 "오늘 하루 쉴게요"
+08:10 [알림] 장부 변경: 도윤 12-14 출석 → 결석
+08:10 [알림] ↳ 이미 '확인됨' 상태인 일이 바뀜 → 조용히 바꾸지 않고 보류, 상대 확인 요청: 도윤 12-14 대체식
+08:10 [알림] ↳ 연쇄 반영: 도윤 12-14 투약 (예정) → (취소됨) · 결석 → 투약 취소 (아직 보내지 않은 일)
+08:10 [알림] 승인 대기: 조리실에게 보낼 조리실_취소 초안 — …
+08:15 [침묵] 장부 변화 없음: 도윤 12-14 출석 이미 '결석'          ← 키즈노트로 온 같은 소식
+08:16 [침묵] 중복: 08:10 kakao 메시지(e06)와 같은 내용
+08:20 [기록] 선생님 승인 → 전송: 조리실 ← 대체식 취소 요청
+09:30 ▸ e10 "늦게라도 갈게요. 11시쯤 도착할 것 같아요."
+09:30 [알림] 장부 변경: 도윤 12-14 출석 → 지각 (11시쯤 도착)
+09:30 [알림] ↳ 연쇄 반영: 대체식 (취소됨) → (보류) · 취소를 이미 조리실에 보냄 → 조용히 되살리지 않고 재준비 확인
+09:30 [알림] ↳ 연쇄 반영: 투약 (취소됨) → (예정) · 취소를 아직 보내지 않음 → 되살림 (투약 13:00, 도착 11시 → 시간 맞음)
+09:30 [알림] 승인 대기: 조리실에게 보낼 조리실_재준비 초안 — …
+09:35 [기록] 선생님 승인 → 전송: 조리실 ← 재준비 가능 여부 확인
+09:50 [알림] 장부 변경: 도윤 12-14 대체식 (조리실이 다시 확정)
+```
+
+## 하지 않는 일 (코드 + 테스트)
+
+프롬프트에만 적지 않는다. 에이전트가 무엇을 요청하든 장부 쓰기·전송 직전에 코드가 막는다.
+
+| 하지 않는 일 | 코드 검사 | 테스트 |
+| --- | --- | --- |
+| 선생님 승인 없이 보내지 않는다 | `send_message`는 `interrupt_on`에 걸려 있고, `Outbox.send`도 승인 기록이 없으면 `NotApproved` | `test_no_send_without_approval`, `test_agent_pauses_for_approval_and_reject_means_not_sent`, `test_nothing_sent_without_teacher_approval` |
+| 알레르기를 추측하지 않는다 | 해석이 `불확실`인 음식은 "알레르기 확인하지 못했습니다" + `보류` (에이전트가 `확인됨`으로 써도) | `test_unknown_food_is_held_not_guessed`, `test_llm_cannot_skip_allergy_guard_by_writing_confirmed` |
+| 거절한 건을 다시 묻지 않는다 | 같은 받는 사람·종류·아이·날짜·장부 줄의 거절 기록이 있으면 초안을 만들지 않음 | `test_no_reask_after_refusal` (리플레이 e35a) |
+| 서명된 의뢰서 없이 투약을 확정하지 않는다 | 그 아이·날짜의 서명된 투약의뢰서가 없으면 투약 줄은 `보류` | `test_med_not_confirmed_without_signed_form` |
+| 이미 보낸 취소를 조용히 되살리지 않는다 | 취소 스냅샷이 있는 줄을 되살리면 `reconfirm_required` → `보류` | `test_sent_cancellation_is_not_silently_revived` |
+| 투약보고서에 LLM을 쓰지 않는다 | 고정 양식, 의뢰서 원문에서 옮김 | `test_med_report_is_fixed_template_without_llm` |
+
+## 추적 (LangSmith)
+
+`LANGSMITH_TRACING=true`와 `LANGSMITH_API_KEY`를 켜면 이벤트마다 `margin:<type>:<event_id>` 실행이 남는다.
+메타데이터에 event_id, 발신자, 시각이 붙고, 정정 분석은 `correction-analyst` 이름의 구간으로 따로 보인다.
+승인 대기 후 재개는 같은 thread(원래 이벤트 id)로 이어진다. 코드 필터에서 끝난 침묵(관계자 아님, 중복)은 LLM을 부르지 않으므로 SQLite `decisions` 테이블에 이유와 함께 남는다.
 
 ## 장부
 
@@ -72,30 +155,18 @@ pip install pytest && python -m pytest
 
 `data/events.jsonl`에는 **사실만** 있다. "투약 미체크" 같은 판단은 없다. 시계(`tick`)는 시각만 내고, 미체크를 찾는 것은 코드의 일이다 (`test_events_are_facts_only`).
 
-이벤트 종류: `message`(kakao / sms / kidsnote / call_transcript), `med_form`(정형 투약의뢰서), `tick`, `connect`(첫 연결), `teacher_action`(선생님 체크), `teacher_sent`(선생님이 보낸 것).
+이벤트 종류: `message`(kakao / sms / kidsnote / call_transcript), `med_form`(정형 투약의뢰서), `tick`, `connect`(첫 연결), `teacher_action`(선생님 체크), `teacher_sent`(선생님이 직접 보낸 것), `teacher_decision`(초안 승인/거절. 미리 적어 둔 선생님 결정이라 같은 하루를 몇 번이든 똑같이 재생).
 
-들어 있는 장면: 어제 들어온 오늘자 투약의뢰서(기준 이력), 서명 없는/있는 의뢰서, 카톡+키즈노트 중복 결석, 같은 메시지 재전송, 결석 번복 "늦게라도 갈게요", 엄마가 알린 삼촌 하원, 모르는 번호의 "지우 삼촌인데요", 이름 없는 통화 기록, 원장님 교사회의 공지, 13:30 투약 기한 초과, 친구 단톡·광고·택배 문자.
+들어 있는 장면: 어제 들어온 오늘자 투약의뢰서(기준 이력), 조리실이 확정한 도윤 대체식(우유 제외), 서명 없는/있는 의뢰서, 카톡+키즈노트 중복 결석, 같은 메시지 재전송, **결석 → 조리실 취소 승인 → 번복 "늦게라도 갈게요" → 재준비 확인 승인 → 조리실 재확정**, 엄마가 알린 삼촌 하원, 모르는 번호의 "지우 삼촌인데요", 이름 없는 통화 기록, 원장님 교사회의 공지, 13:30 투약 기한 초과, 투약 체크 → 투약보고서 초안 → 승인/거절, 서명 없는 카톡 투약 요청 → 의뢰서 요청 초안 거절 → 다시 묻지 않음, 원재료 없는 생일잔치 간식 → 알레르기 확인 보류, 친구 단톡·광고·택배 문자.
 
 ### 해석 녹화본
 
-메시지를 장부 변경으로 바꾸는 '해석'은 2단계 LLM의 일이다. 1단계에서는 `data/interpretations.json`(카세트)에서 읽는다. 녹화본에 없는 관계자 메시지(예: `--inject`)는 `pending`(해석 대기)으로 남는다. 투약의뢰서는 정형 양식이라 코드가 직접 읽는다.
+메시지를 장부 변경으로 바꾸는 '해석'은 `interpret_message`(Claude 구조화 출력)의 일이다. 기본 리플레이는 재현성을 위해 `data/interpretations.json`(카세트)을 먼저 쓰고, 녹화본에 없는 메시지만 Claude를 부른다. 해석 결과는 `interpretations` 테이블에 남고, 코드 가드는 확실도를 여기서 읽는다. 투약의뢰서는 정형 양식이라 코드가 직접 읽는다.
 
-## 2단계로 넘길 인터페이스
+## 알려진 한계
 
-```python
-from margin import Store, Pipeline, make_tools
-tools = make_tools(store)
-tools.read_ledger(child, date)
-tools.update_ledger(child, date, item, content, status, evidence_event_id, evidence_quote, key="default", deadline=None)
-tools.search_decisions(child=None, since=None, item=None)   # 결정 기록 + 장부 변경 이력 + 보낸 스냅샷
-tools.read_message(event_id)
-```
-
-`Pipeline(store, interpreter)`의 `interpreter`는 `interpret(event, store) -> list[dict] | None` 프로토콜이다. 2단계에서 `RecordedInterpreter`를 Deep Agent(`interpret_message`, `draft_message`, 서브에이전트 `correction-analyst`)로 바꾼다.
-
-## 아직 안 하는 것 (2단계 이후)
-
-- 결석 → 대체식·투약 취소 같은 **연쇄 반영** (correction-analyst 몫. 장부의 `reconfirm_required`는 이미 준비됨)
-- 승인/거절 흐름, `send_message` + `interrupt_on`, 거절한 건 다시 묻지 않기
-- 알레르기 번호 대조, 식단
-- LangSmith 트레이스
+- 오프라인 정책 모델은 LLM 대역이다. 판단 품질의 증거는 `--agent live` 실행과 LangSmith 기록이다.
+- 해석 녹화본은 사람이 쓴 것이다. live 실행 결과로 다시 녹화하는 기능은 아직 없다.
+- 식단표(알레르기 번호 대조), 15:00 묶음 전송, 하원 보호자 번복, 원장님 공지의 투약 담당 이관은 아직 없다.
+- 승인 대기 상태는 메모리 체크포인터에 있다. 프로세스를 넘어 이어 가려면 SQLite 체크포인터로 바꿔야 한다.
+- 실제 채널 연동은 없다. `Outbox.deliver`가 그 자리다.

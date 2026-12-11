@@ -10,6 +10,8 @@
   ledger_history  장부 변경 이력 (search_decisions)
   decisions       행동/침묵/보류 기록. 모든 침묵에는 이유가 남는다.
   state           연결 시각 등 실행 상태
+  interpretations 메시지 해석 결과 (LLM 또는 녹화본). 코드 가드가 확실도를 여기서 읽는다
+  drafts          보낼 문장 초안과 선생님 결정(승인/거절). 승인 없이는 전송 불가
 """
 from __future__ import annotations
 
@@ -56,7 +58,16 @@ CREATE TABLE IF NOT EXISTS ledger (
 CREATE TABLE IF NOT EXISTS sent_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     recipient TEXT NOT NULL, date TEXT NOT NULL, content_summary TEXT NOT NULL, content_hash TEXT NOT NULL,
-    sent_at TEXT NOT NULL, event_id TEXT
+    sent_at TEXT NOT NULL, event_id TEXT, ledger_id INTEGER, draft_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS interpretations (
+    event_id TEXT PRIMARY KEY, source TEXT NOT NULL, changes_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, event_id TEXT, thread_id TEXT,
+    recipient TEXT NOT NULL, child_id TEXT, date TEXT, kind TEXT NOT NULL, content TEXT NOT NULL,
+    ledger_id INTEGER, apply_status TEXT, status TEXT NOT NULL DEFAULT '초안',
+    decided_at TEXT, decision_reason TEXT, refusal_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -92,7 +103,8 @@ class EvidenceError(ValueError):
 
 class Store:
     def __init__(self, path: str | Path = ":memory:"):
-        self.conn = sqlite3.connect(str(path))
+        # 에이전트 도구는 LangGraph 작업 스레드에서 불린다 (리플레이는 max_concurrency=1로 순서를 고정)
+        self.conn = sqlite3.connect(str(path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
 
@@ -199,6 +211,10 @@ class Store:
                                 (child_id, date, item, key)).fetchone()
         return dict(row) if row else None
 
+    def ledger_row(self, ledger_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM ledger WHERE id=?", (int(ledger_id),)).fetchone()
+        return dict(row) if row else None
+
     def read_ledger(self, child: str | None = None, date: str | None = None, item: str | None = None) -> list[dict]:
         q, args = "SELECT * FROM ledger WHERE 1=1", []
         if child:
@@ -237,6 +253,10 @@ class Store:
         elif (before["content"], before["status"], before["deadline"]) == (content, status, deadline):
             return {"result": "no_change", "ledger_id": before["id"], "before": before, "after": before}
         elif before["status"] in SENT_LIKE and (content != before["content"] or status == "취소됨"):
+            result, status = "reconfirm_required", "보류"
+        elif (before["status"] == "취소됨" and status not in ("취소됨", "보류")
+              and self.sent_for_ledger(before["id"])):
+            # 취소를 이미 상대(조리실 등)에게 보냈다 → 조용히 되살리지 않는다
             result, status = "reconfirm_required", "보류"
         else:
             result = "updated"
@@ -291,12 +311,73 @@ class Store:
         return "no_change" if last["content_hash"] == fingerprint(recipient, content_summary) else "changed"
 
     def record_sent(self, recipient: str, date: str, content_summary: str, sent_at: str,
-                    event_id: str | None = None) -> int:
+                    event_id: str | None = None, ledger_id: int | None = None, draft_id: int | None = None) -> int:
         cur = self.conn.execute(
-            "INSERT INTO sent_snapshots (recipient,date,content_summary,content_hash,sent_at,event_id) VALUES (?,?,?,?,?,?)",
-            (recipient, date, content_summary, fingerprint(recipient, content_summary), sent_at, event_id))
+            "INSERT INTO sent_snapshots (recipient,date,content_summary,content_hash,sent_at,event_id,ledger_id,draft_id)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (recipient, date, content_summary, fingerprint(recipient, content_summary), sent_at, event_id,
+             ledger_id, draft_id))
         self.conn.commit()
         return cur.lastrowid
+
+    def sent_snapshots(self, since: str | None = None) -> list[dict]:
+        return [dict(s) for s in self.conn.execute(
+            "SELECT * FROM sent_snapshots WHERE (? IS NULL OR sent_at>=?) ORDER BY id", (since, since))]
+
+    def sent_for_ledger(self, ledger_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM sent_snapshots WHERE ledger_id=? ORDER BY id", (ledger_id,))]
+
+    # ------------------------------------------------------------------ 해석 기록
+    def save_interpretation(self, event_id: str, source: str, changes: list[dict] | None) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO interpretations VALUES (?,?,?)",
+                          (event_id, source, json.dumps(changes, ensure_ascii=False)))
+        self.conn.commit()
+
+    def interpretation(self, event_id: str) -> dict | None:
+        row = self.conn.execute("SELECT * FROM interpretations WHERE event_id=?", (event_id,)).fetchone()
+        if row is None:
+            return None
+        return {"event_id": event_id, "source": row["source"], "changes": json.loads(row["changes_json"])}
+
+    def events_of(self, type_: str) -> list[dict]:
+        rows = [dict(r) for r in self.conn.execute("SELECT * FROM events WHERE type=? ORDER BY ts", (type_,))]
+        for r in rows:
+            r["raw"] = json.loads(r.pop("raw_json"))
+        return rows
+
+    # ------------------------------------------------------------------ 초안 / 승인
+    def create_draft(self, *, recipient: str, kind: str, content: str, created_at: str | None,
+                     event_id: str | None = None, child_id: str | None = None, date: str | None = None,
+                     ledger_id: int | None = None, apply_status: str | None = None,
+                     refusal_key: str | None = None) -> dict:
+        cur = self.conn.execute(
+            "INSERT INTO drafts (created_at,event_id,recipient,child_id,date,kind,content,ledger_id,apply_status,"
+            "refusal_key) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (created_at, event_id, recipient, child_id, date, kind, content, ledger_id, apply_status, refusal_key))
+        self.conn.commit()
+        return self.draft(cur.lastrowid)
+
+    def draft(self, draft_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM drafts WHERE id=?", (int(draft_id),)).fetchone()
+        return dict(row) if row else None
+
+    def drafts(self, *, status: str | None = None, refusal_key: str | None = None,
+               thread_id: str | None = None) -> list[dict]:
+        q, args = "SELECT * FROM drafts WHERE 1=1", []
+        for col, val in (("status", status), ("refusal_key", refusal_key), ("thread_id", thread_id)):
+            if val is not None:
+                q += f" AND {col}=?"; args.append(val)
+        return [dict(r) for r in self.conn.execute(q + " ORDER BY id", args)]
+
+    def set_draft(self, draft_id: int, **fields) -> dict:
+        allowed = {"status", "thread_id", "decided_at", "decision_reason", "content"}
+        if not set(fields) <= allowed:
+            raise ValueError(f"초안에서 바꿀 수 없는 칸: {set(fields) - allowed}")
+        sets = ", ".join(f"{k}=?" for k in fields)
+        self.conn.execute(f"UPDATE drafts SET {sets} WHERE id=?", (*fields.values(), int(draft_id)))
+        self.conn.commit()
+        return self.draft(draft_id)
 
     # ------------------------------------------------------------------ 결정 기록
     def log_decision(self, *, event_id: str | None, ts: str, action: str, reason_code: str, reason: str,
