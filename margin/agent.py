@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from .drafts import KINDS, Drafter, NotApproved, Outbox, refusal_reason
 from .guards import guard_change
 from .interpret import MessageInterpreter
-from .pipeline import ALERT, PENDING, RECORD, SILENCE, Outcome, draft_outcome, ledger_outcome
+from .pipeline import ALERT, PENDING, RECORD, SILENCE, Outcome, draft_outcome, guardian_conflict, ledger_outcome
 from .store import ITEMS, STATUSES, EvidenceError, Store
 
 ANALYST_NAME = "correction-analyst"
@@ -216,6 +216,9 @@ def make_agent_tools(store: Store, session: Session, interpreter: MessageInterpr
         ch = {**flags, "item": item, "quote": evidence_quote}
         session.outcomes.append(ledger_outcome(store, ev["id"], session.now, ch, res, ALERT, session.sender,
                                                g.code, g.reason, cascade_why=(why or "연쇄") if cascade else None))
+        conflict = None if cascade else guardian_conflict(store, ev["id"], session.now, res)
+        if conflict:   # 다른 보호자의 엇갈린 말: 따르기만 하지 않고 선생님께 알린다
+            session.outcomes.append(conflict)
         out = {"result": res["result"], "ledger_id": res["ledger_id"], "row": res["after"],
                "before": res["before"], "guard": g.code, "cascade": cascade}
         # 가드가 보류시킨 일의 후속 초안(의뢰서 요청·원재료 확인)을 선생님이 이미 거절했으면,

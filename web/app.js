@@ -28,9 +28,23 @@ async function act(path, body, opts = {}) {
   if (busy) return null;
   setBusy(true);
   try {
-    const r = await api(path, body);
+    const startSeq = S ? S.log.length : 0;
+    let r = await api(path, body);
     S = r.state;
-    render(r.from_seq ?? S.log.length, opts);
+    if (r.running) {
+      // live 판단은 수십 초 걸린다. 서버는 계속 응답하고, 화면은 생각 중인 메시지와 도구 호출을 보여 준다.
+      render(Infinity, { noScroll: true });
+      showThinking(true);
+      while (S.job) {
+        await sleep(800);
+        S = await api("/api/state");
+        renderThinking();
+      }
+      showThinking(false);
+      if (S.last_error) throw new Error(S.last_error);
+      r = { from_seq: startSeq, state: S };
+    }
+    render(r.from_seq ?? startSeq, opts);
     return r;
   } catch (e) {
     toast(e.message, true);
@@ -43,10 +57,41 @@ async function act(path, body, opts = {}) {
 
 function setBusy(on) {
   busy = on;
-  document.querySelectorAll("[data-step], #resetBtn, #injectForm button, .btn-approve, .btn-reject").forEach((b) => (b.disabled = on));
-  const live = S && S.agent === "live";
-  $("#busy").hidden = !on || !live;
-  $("#busyText").textContent = "Claude가 판단하는 중…";
+  document.querySelectorAll("[data-step], #resetBtn, #injectForm button, .btn-approve, .btn-reject, #agentSel, #decSel, .scene").forEach((b) => (b.disabled = on));
+}
+
+// ── 생각 중 표시 (live) ─────────────────────────────
+let thinkingShownAt = 0;
+function showThinking(on) {
+  document.body.classList.toggle("thinking", on);
+  $("#thinkBadge").hidden = !on;
+  if (!on) { $("#thinking").hidden = true; return; }
+  thinkingShownAt = Date.now();
+  renderThinking(true);
+}
+
+function renderThinking(first = false) {
+  const j = S.job, box = $("#thinking");
+  if (!j) return;
+  const who = S.agent === "live" ? "Claude" : "Margin";
+  const secs = Math.floor(j.elapsed);
+  $("#thinkBadge").textContent = `${who}가 생각 중 · ${secs}초`;
+  const ev = j.event;
+  const left = ev ? `<div class="meta"><time>${hm(ev.ts)}</time>${ev.sender_name ? `<span class="who">${esc(ev.sender_name)}</span>` : ev.sender ? `<span class="who stranger">${esc(ev.sender)}</span>` : ""}${ev.channel ? `<span class="chan">${esc(ev.channel)}</span>` : ""}</div>
+      <div class="bubble">${esc(ev.text)}</div>` : `<div class="meta">준비 중</div>`;
+  const steps = j.steps.map((s, i) => {
+    const [ico, name] = TOOL[s.tool] || ["·", s.tool];
+    const last = i === j.steps.length - 1 && !s.done;
+    return `<li class="step${s.sub ? " in-sub" : ""}${last ? " now" : ""}"><span class="ico" aria-hidden="true">${ico}</span><span class="body"><b>${esc(name)}</b>${s.sub ? '<span class="sum">정정 분석가</span>' : ""}</span></li>`;
+  }).join("");
+  box.innerHTML = `<div class="left">${left}</div>
+    <div class="right"><div class="think-head"><span class="dot"></span><b>${who}가 ${esc(j.label)}</b><span class="secs">${secs}초</span></div>
+    <p class="think-sub">${S.agent === "live" ? "메시지 하나에 30초에서 1분쯤 걸려요. 도구를 부를 때마다 아래에 쌓입니다." : ""}</p>
+    <ul class="steps">${steps || '<li class="step now"><span class="ico">…</span><span class="body"><b>모델이 계획을 세우는 중</b></span></li>'}</ul></div>`;
+  if (first || box.hidden) {
+    box.hidden = false;
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 }
 
 function toast(msg, err = false) {
@@ -185,11 +230,12 @@ function leftHTML(l) {
 }
 
 function noteKind(o) {
+  if (o.reason_code === "guardian_conflict") return "conflict";
   if (o.reason_code === "awaiting_approval") return "approval";
   if (o.reason_code === "cascade_change" || (o.details && o.details.cascade)) return "cascade";
   return o.action;
 }
-const TAG = { alert: "알림", cascade: "↳ 연쇄", approval: "승인 요청", silence: "침묵", baseline: "기준선", record: "기록", pending: "보류" };
+const TAG = { conflict: "확인 필요", alert: "알림", cascade: "↳ 연쇄", approval: "승인 요청", silence: "침묵", baseline: "기준선", record: "기록", pending: "보류" };
 
 function noteHTML(o) {
   const k = noteKind(o), d = o.details || {};
@@ -204,6 +250,11 @@ function noteHTML(o) {
              : esc(o.reason);
   } else if (o.reason_code === "baseline_due_today" && d.items) {
     body = `아침 요약 · 연결 전에 들어온 것 중 오늘 할 일 ${d.items.length}건<span class="why">${d.items.map((i) => `${esc(kid(i.child_id))} ${esc(i.item)}: ${esc(i.content)}`).join("<br>")}</span>`;
+  } else if (o.reason_code === "guardian_conflict" && d.earlier) {
+    body = `<b>보호자 말이 엇갈려요</b> · ${esc(kid(o.child_id))} ${esc(o.item)}
+      <span class="why">${hm(d.earlier.ts)} ${esc(d.earlier.from)}: “${esc(d.earlier.quote)}”<br>${hm(d.later.ts)} ${esc(d.later.from)}: “${esc(d.later.quote)}”<br>최신 말(${esc(d.later.content)})로 반영했지만, 보호자께 직접 확인해 주세요.</span>`;
+  } else if (o.reason_code === "ledger_changed" && d.before && d.before !== d.content) {
+    body = `장부 변경 · <b>${esc(kid(o.child_id))} ${esc(o.item)}</b> <span class="change"><span class="was">${esc(d.before)}</span><span class="arrow">→</span><b>${esc(d.content)}</b></span>`;
   } else if (o.reason_code === "reconfirm_required" && d.before_status) {
     const [head, ...rest] = o.reason.split(" · ");
     body = `${esc(head)}<span class="change">${st(d.before_status)}<span class="arrow">→</span>${st(d.status)}</span>${rest.length ? `<span class="why">${esc(rest.join(" · "))}</span>` : ""}`;

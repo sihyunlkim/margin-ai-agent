@@ -16,6 +16,7 @@ import mimetypes
 import os
 import sys
 import threading
+import time
 import traceback
 import webbrowser
 from dataclasses import asdict
@@ -56,6 +57,18 @@ INJECT_EXAMPLES = [
     {"sender": "010-0000-1104", "text": "오늘은 도윤이 할머니가 4시에 데리러 가요.",
      "hint": "새 문장 → 해석에 Claude 필요 (live 모드)"},
 ]
+
+
+class BusyError(RuntimeError):
+    pass
+
+
+def rules_text(ev: dict) -> str:
+    if ev["type"] == "med_form":
+        from margin import rules
+        return rules.render_med_form(ev["form"])
+    return {"teacher_decision": "선생님 결정", "teacher_action": "선생님 체크", "tick": "시각 확인",
+            "connect": "연결"}.get(ev["type"], ev["type"])
 
 
 class TraceRecorder(BaseCallbackHandler):
@@ -143,7 +156,55 @@ class Demo:
 
     def __init__(self, agent: str = "offline", decisions: str = "script"):
         self.lock = threading.RLock()
+        self.job_lock = threading.Lock()
+        self.job: dict | None = None        # 지금 돌고 있는 작업 (live 판단은 수십 초 걸린다)
+        self.job_result: dict | None = None
+        self.job_error: str | None = None
+        self.current: dict | None = None    # 지금 판단 중인 이벤트
+        self._cached: dict | None = None
         self.reset(agent, decisions)
+
+    # ------------------------------------------------------------------ 백그라운드 작업
+    def start(self, fn, label: str) -> threading.Thread:
+        """판단은 요청 스레드 밖에서 돌린다. 그동안 화면은 /api/state로 진행 상황(생각 중인 메시지, 도구 호출)을 본다."""
+        with self.job_lock:   # 판단 중인 작업이 self.lock을 쥐고 있으므로 따로 잠근다
+            if self.job is not None:
+                raise BusyError("아직 앞의 판단이 끝나지 않았어요. 잠시 뒤에 다시 눌러 주세요.")
+            self.job = {"label": label, "started_at": time.time()}
+            self._cached = self.snapshot()
+            self.job_result, self.job_error = None, None
+
+        def run():
+            try:
+                self.job_result = fn()
+            except Exception as e:   # 화면에 그대로 보여 준다
+                traceback.print_exc()
+                self.job_error = f"{type(e).__name__}: {e}"
+            finally:
+                self.current = None
+                self._cached = self.snapshot()
+                self.job = None
+
+        t = threading.Thread(target=run, daemon=True, name="margin-job")
+        t.start()
+        return t
+
+    def job_info(self) -> dict | None:
+        job, cur = self.job, self.current
+        if job is None:
+            return None
+        info = {"label": job["label"], "elapsed": round(time.time() - job["started_at"], 1),
+                "steps": [{"tool": s["tool"], "sub": s["sub"], "done": s["output"] is not None}
+                          for s in list(self.recorder.steps)]}
+        if cur:
+            info["event"] = cur
+        return info
+
+    def state(self) -> dict:
+        """작업 중이면 시작 직전 상태 + 진행 상황 (장부를 건드리지 않는다). 아니면 지금 상태."""
+        if self.job is not None and self._cached is not None:
+            return {**self._cached, "job": self.job_info(), "last_error": None}
+        return {**self.snapshot(), "job": None, "last_error": self.job_error}
 
     # ------------------------------------------------------------------ 상태
     def reset(self, agent: str | None = None, decisions: str | None = None):
@@ -177,6 +238,11 @@ class Demo:
 
     def _process(self, ev: dict, origin: str = "script"):
         self.recorder.reset()
+        contact = self.store.find_contact(ev.get("sender"))
+        self.current = {"id": ev["id"], "ts": ev["ts"], "type": ev["type"], "sender": ev.get("sender"),
+                        "sender_name": contact["name"] if contact else None,
+                        "channel": CHANNELS.get(ev.get("channel"), ev.get("channel")),
+                        "text": ev.get("text") or (rules_text(ev))}
         outs = self.pipe.process(ev)
         self.clock = max(self.clock, ev["ts"])
         self._record(ev, outs, list(self.recorder.steps), origin)
@@ -286,12 +352,28 @@ def make_handler(demo: Demo):
             pass
 
         def _send(self, code: int, body: bytes, ctype: str):
-            self.send_response(code)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):   # 브라우저가 먼저 끊음 (새로고침 등): 조용히 넘긴다
+                pass
+
+        def _job(self, fn, label: str):
+            """작업을 백그라운드로 시작하고 잠깐 기다린다. 금방 끝나면(오프라인) 바로 결과, 아니면 running."""
+            try:
+                t = demo.start(fn, label)
+            except BusyError as e:
+                return self._json({"error": str(e)}, 409)
+            t.join(timeout=1.5)
+            if t.is_alive():
+                return self._json({"running": True, "state": demo.state()})
+            if demo.job_error:
+                return self._json({"error": demo.job_error, "state": demo.state()}, 500)
+            return self._json({**(demo.job_result or {}), "state": demo.state()})
 
         def _json(self, obj, code: int = 200):
             self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode(), "application/json; charset=utf-8")
@@ -299,7 +381,7 @@ def make_handler(demo: Demo):
         def do_GET(self):
             path = self.path.split("?")[0]
             if path == "/api/state":
-                return self._json(demo.snapshot())
+                return self._json(demo.state())
             f = (STATIC / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
             if STATIC.resolve() not in f.parents or not f.is_file():
                 return self._send(404, b"not found", "text/plain")
@@ -312,9 +394,20 @@ def make_handler(demo: Demo):
             path = self.path.split("?")[0]
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}")
+            label = {"/api/step": "판단하는 중", "/api/decide": "선생님 결정을 반영하는 중",
+                     "/api/inject": "끼워 넣은 메시지를 판단하는 중"}.get(path)
             try:
                 if path == "/api/step":
-                    r = demo.step(body.get("mode", "one"), body.get("until"))
+                    return self._job(lambda: demo.step(body.get("mode", "one"), body.get("until")), label)
+                elif path == "/api/decide":
+                    return self._job(lambda: demo.decide(int(body["draft_id"]), body.get("decision") == "approve",
+                                                         body.get("reason")), label)
+                elif path == "/api/inject":
+                    if not body.get("sender") or not body.get("text"):
+                        return self._json({"error": "보낸 사람과 내용을 모두 적어 주세요"}, 400)
+                    return self._job(lambda: demo.inject(body["sender"], body["text"], body.get("at")), label)
+                elif demo.job is not None:
+                    return self._json({"error": "판단이 끝난 뒤에 바꿀 수 있어요"}, 409)
                 elif path == "/api/reset":
                     agent = body.get("agent") or demo.agent
                     if agent == "live" and not models.has_api_key():
@@ -325,20 +418,23 @@ def make_handler(demo: Demo):
                 elif path == "/api/mode":
                     demo.decisions = "manual" if body.get("decisions") == "manual" else "script"
                     r = {"from_seq": len(demo.log)}
-                elif path == "/api/decide":
-                    r = demo.decide(int(body["draft_id"]), body.get("decision") == "approve", body.get("reason"))
-                elif path == "/api/inject":
-                    if not body.get("sender") or not body.get("text"):
-                        return self._json({"error": "보낸 사람과 내용을 모두 적어 주세요"}, 400)
-                    r = demo.inject(body["sender"], body["text"], body.get("at"))
                 else:
                     return self._json({"error": "없는 주소"}, 404)
             except Exception as e:   # 화면에 그대로 보여 준다
                 traceback.print_exc()
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
-            return self._json({**r, "state": demo.snapshot()})
+            return self._json({**r, "state": demo.state()})
 
     return Handler
+
+
+class QuietServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return   # 브라우저가 연결을 먼저 끊은 것. 에러 아님
+        super().handle_error(request, client_address)
 
 
 def main(argv=None):
@@ -353,7 +449,7 @@ def main(argv=None):
     if a.agent == "live" and not models.has_api_key():
         sys.exit("--agent live 에는 ANTHROPIC_API_KEY 환경 변수가 필요합니다.")
     demo = Demo(a.agent, a.decisions)
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(demo))
+    srv = QuietServer((a.host, a.port), make_handler(demo))
     url = f"http://{a.host}:{a.port}"
     print(f"Margin 웹 데모 · {url} · 에이전트: {a.agent}" + (f" · {tracing.status()}" if tracing.status() else ""))
     if a.open:

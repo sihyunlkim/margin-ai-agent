@@ -18,6 +18,7 @@
   <div class="clock" aria-live="polite">
     <span class="clock-date" id="clockDate"></span>
     <span class="clock-time" id="clockTime"></span>
+    <span class="think-badge" id="thinkBadge" hidden></span>
   </div>
   <div class="controls" role="toolbar" aria-label="재생">
     <button class="btn primary" data-step="one" title="다음 이벤트 하나 (단축키 →)">다음 메시지</button>
@@ -65,10 +66,10 @@
     </ol>
     <div class="legend">
       <span class="lg alert">알림</span><span class="lg cascade">연쇄</span><span class="lg silence">침묵 (이유와 함께)</span>
-      <span class="lg baseline">기준선</span><span class="lg record">기록</span><span class="lg pending">보류</span>
+      <span class="lg baseline">기준선</span><span class="lg record">기록</span><span class="lg pending">보류</span><span class="lg conflict">보호자 말 엇갈림</span>
     </div>
     <div id="timeline" class="timeline"></div>
-    <div id="busy" class="busy" hidden><span class="dot"></span><span id="busyText">판단하는 중</span></div>
+    <article id="thinking" class="entry thinking-entry" hidden aria-live="polite"></article>
   </section>
 
   <section class="col ledger-col" aria-label="장부">

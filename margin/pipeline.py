@@ -113,7 +113,45 @@ def ledger_outcome(store: Store, event_id: str, ts: str, ch: dict, res: dict, mo
         return Outcome(event_id, ts, mode, "cascade_change",
                        f"연쇄 반영: {lb} '{before.get('content')}'({before.get('status')}) → "
                        f"'{row['content']}'({row['status']}) · {cascade_why}", *where, details)
+    prev = before.get("content")
+    if prev and prev != row["content"]:   # 번복: "출석 → 출석"처럼 보이지 않게 이전 값을 함께 쓴다
+        return Outcome(event_id, ts, mode, "ledger_changed", f"장부 변경: {lb} · {prev} → {row['content']}",
+                       *where, details)
     return Outcome(event_id, ts, mode, "ledger_changed", f"장부 변경: {lb} → {row['content']}", *where, details)
+
+
+CONFLICT_ITEMS = ("출석", "하원")
+CONFLICT_WINDOW_MIN = 60
+
+
+def _minutes(a: str, b: str) -> float:
+    from datetime import datetime
+    return abs((datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds()) / 60
+
+
+def guardian_conflict(store: Store, event_id: str, ts: str, res: dict) -> Outcome | None:
+    """다른 보호자가 짧은 시간 안에 같은 일(출석·하원)을 다르게 말함 → 최신 말을 반영하되 선생님께 엇갈림을 알린다.
+    같은 보호자가 스스로 번복한 것은 엇갈림이 아니다 (연쇄 분석으로 처리)."""
+    before, row = res.get("before") or {}, res.get("after") or {}
+    if res.get("result") not in ("updated", "reconfirm_required") or row.get("item") not in CONFLICT_ITEMS:
+        return None
+    if not before.get("evidence_event_id") or before.get("content") == row.get("content"):
+        return None
+    prev, cur = store.read_message(before["evidence_event_id"]), store.read_message(event_id)
+    if not prev or not cur or not prev["contact_id"] or not cur["contact_id"] or prev["contact_id"] == cur["contact_id"]:
+        return None
+    if prev["ts"][:10] != ts[:10] or _minutes(prev["ts"], ts) > CONFLICT_WINDOW_MIN:
+        return None
+    a, b = store.contact(prev["contact_id"]), store.contact(cur["contact_id"])
+    if not a or not b or a.get("child_id") != row["child_id"] or b.get("child_id") != row["child_id"]:
+        return None   # 그 아이의 보호자 둘 사이에서만
+    lb = label(store, row)
+    return Outcome(event_id, ts, ALERT, "guardian_conflict",
+                   f"보호자 말이 엇갈림: {lb} · {prev['ts'][11:16]} {a['name']} '{before['content']}' / "
+                   f"{ts[11:16]} {b['name']} '{row['content']}' → 최신 말로 반영했지만 보호자께 직접 확인이 필요합니다",
+                   row["child_id"], row["date"], row["item"], res.get("ledger_id"),
+                   {"earlier": {"from": a["name"], "ts": prev["ts"], "content": before["content"], "quote": prev["text"]},
+                    "later": {"from": b["name"], "ts": ts, "content": row["content"], "quote": cur["text"]}})
 
 
 def draft_outcome(ev: dict, d: dict) -> Outcome:
@@ -267,9 +305,9 @@ class Pipeline:
                             f"관계자({contact['name']}) 메시지지만 장부와 관련된 내용 없음 (인사·감사 등)")]
 
         # 4) 장부 갱신
-        return [self._apply(ev, contact, ch, mode) for ch in changes]
+        return [o for ch in changes for o in self._apply(ev, contact, ch, mode)]
 
-    def _apply(self, ev: dict, contact: dict, ch: dict, mode: str) -> Outcome:
+    def _apply(self, ev: dict, contact: dict, ch: dict, mode: str) -> list[Outcome]:
         ts = ev["ts"]
         if ch.get("item") == "하원" and ch.get("pickup_person") and "registered" not in ch:
             ch = rules.pickup_change(self.store, ch)
@@ -282,9 +320,11 @@ class Pipeline:
                 key=ch.get("key", "default"), deadline=ch.get("deadline"),
                 evidence_event_id=ev["id"], evidence_quote=ch.get("quote"), at=ts)
         except EvidenceError as e:
-            return Outcome(ev["id"], ts, PENDING, "evidence_not_verbatim", f"근거 인용 검증 실패 → 반영 보류: {e}",
-                           child_id, ch["date"], ch["item"])
-        return ledger_outcome(self.store, ev["id"], ts, ch, res, mode, contact["name"], g.code, g.reason)
+            return [Outcome(ev["id"], ts, PENDING, "evidence_not_verbatim", f"근거 인용 검증 실패 → 반영 보류: {e}",
+                            child_id, ch["date"], ch["item"])]
+        out = ledger_outcome(self.store, ev["id"], ts, ch, res, mode, contact["name"], g.code, g.reason)
+        conflict = guardian_conflict(self.store, ev["id"], ts, res) if mode == ALERT else None
+        return [out, conflict] if conflict else [out]
 
     def _on_teacher_action(self, ev: dict, *_):
         ts, child = ev["ts"], ev["child"]

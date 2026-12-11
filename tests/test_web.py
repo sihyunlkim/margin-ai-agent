@@ -92,3 +92,41 @@ def test_http_server_serves_page_and_state():
             urllib.request.urlopen(base + "/../web.py")
     finally:
         srv.shutdown()
+
+
+def test_slow_judgement_runs_in_background_and_server_keeps_answering():
+    """live 판단(수십 초) 동안에도 /api/state가 바로 답하고, 생각 중인 메시지와 도구 호출을 보여 준다."""
+    import time
+    demo = web.Demo("offline")
+    gate = threading.Event()
+    real = demo.pipe.process
+
+    def slow(ev):
+        gate.wait(5)
+        return real(ev)
+    demo.pipe.process = slow
+    srv = web.QuietServer(("127.0.0.1", 0), web.make_handler(demo))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        req = urllib.request.Request(base + "/api/step", data=b'{"mode":"one"}',
+                                     headers={"Content-Type": "application/json"})
+        out = json.loads(urllib.request.urlopen(req, timeout=4).read())
+        assert out["running"] is True
+        t0 = time.time()
+        state = json.loads(urllib.request.urlopen(base + "/api/state", timeout=2).read())
+        assert time.time() - t0 < 1
+        assert state["job"]["event"]["id"] == "e01" and state["log"] == []
+        with pytest.raises(urllib.error.HTTPError) as busy:   # 두 번째 작업은 거절 (409)
+            urllib.request.urlopen(urllib.request.Request(base + "/api/step", data=b'{}'), timeout=4)
+        assert busy.value.code == 409
+        gate.set()
+        for _ in range(50):
+            state = json.loads(urllib.request.urlopen(base + "/api/state").read())
+            if state["job"] is None:
+                break
+            time.sleep(0.1)
+        assert state["job"] is None and [l["event"]["id"] for l in state["log"]] == ["e01"]
+    finally:
+        gate.set()
+        srv.shutdown()
