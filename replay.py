@@ -10,12 +10,14 @@
     python replay.py --agent none                     # 에이전트 없이 1단계 코드 경로만
 
 --agent offline(기본): 같은 Deep Agent 그래프를 오프라인 정책 모델로 돌린다 (API 키 불필요, 결정론적).
---agent live: 메인 에이전트·정정 분석가·해석기 = Claude Opus 5.5, 문장 다듬기 = Claude Haiku 5.5.
+--agent live: 메인 에이전트·해석기 = Claude Sonnet 5.5, 정정 분석가 = Claude Opus 5.5, 문장 다듬기 = Claude Haiku 5.5
+              (--models opus 로 전부 Opus. 자세한 배치는 margin/models.py)
 LangSmith 추적: LANGSMITH_TRACING=true LANGSMITH_API_KEY=... [LANGSMITH_PROJECT=margin]
 """
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 from collections import Counter
@@ -53,7 +55,8 @@ def build(events: list[dict], injects: list[str], at: str | None) -> list[dict]:
     return sorted(events + extra, key=lambda e: e["ts"])
 
 
-def make_pipeline(store: Store, interpretations: str | Path, agent: str = "offline") -> Pipeline:
+def make_pipeline(store: Store, interpretations: str | Path, agent: str = "offline",
+                  preset: str | None = None) -> Pipeline:
     if agent == "none":
         return Pipeline(store, MessageInterpreter.from_file(interpretations))
     from margin.agent import AgentRunner
@@ -64,15 +67,13 @@ def make_pipeline(store: Store, interpretations: str | Path, agent: str = "offli
         runner = AgentRunner(store, main_model=main, analyst_model=analyst, interpreter=interp)
     elif agent == "live":
         from margin import models
-        from margin.drafts import llm_writer
+        from margin.agent import live_runner
         if not models.has_api_key():
             raise SystemExit("--agent live 에는 ANTHROPIC_API_KEY 환경 변수가 필요합니다. "
                              "(`ant auth login` 로그인은 langchain-anthropic이 읽지 않습니다. "
                              "console.anthropic.com 에서 키를 만들어 export ANTHROPIC_API_KEY=... 로 넣어 주세요)")
-        interp = MessageInterpreter.from_file(interpretations,
-                                              llm=MessageInterpreter.structured_llm(models.high_model()))
-        runner = AgentRunner(store, main_model=models.high_model(), analyst_model=models.high_model(),
-                             interpreter=interp, writer=llm_writer(models.low_model()))
+        runner = live_runner(store, str(interpretations), preset)
+        interp = runner.interpreter
     else:
         raise SystemExit(f"알 수 없는 --agent: {agent}")
     return Pipeline(store, interp, agent=runner)
@@ -86,6 +87,9 @@ def run(events: list[dict], *, reference: str | Path, interpretations: str | Pat
     pipe = make_pipeline(store, interpretations, agent)
     if tracing.status():
         print(tracing.status(), file=out)
+    if agent == "live":
+        from margin import models
+        print(f"모델 ({models.preset_name()}): {models.summary()}", file=out)
     try:
         return _run(pipe, store, events, out, quiet)
     finally:
@@ -134,7 +138,11 @@ def main(argv=None):
     p.add_argument("--quiet", action="store_true", help="알림만 출력")
     p.add_argument("--agent", choices=["offline", "live", "none"], default="offline",
                    help="offline: 오프라인 정책 모델(기본) · live: Claude · none: 에이전트 없이 코드 경로")
+    p.add_argument("--models", choices=["fast", "opus"],
+                   help="live 모델 배치. fast(기본): 메인·해석 Sonnet, 정정 분석가 Opus · opus: 전부 Opus (이전 방식)")
     a = p.parse_args(argv)
+    if a.models:
+        os.environ["MARGIN_MODELS"] = a.models
     if a.db != ":memory:" and Path(a.db).exists():
         Path(a.db).unlink()  # 재생은 항상 빈 장부에서 시작 (재현성)
     events = build(load_events(a.events), a.inject, a.at)

@@ -13,11 +13,11 @@ LangChain KR Deep Agents 해커톤 제출작. **모든 데이터는 합성 데�
 이벤트 ─▶ 코드 필터 (관계자? 중복? 연결 전 기준 이력?) ─▶ 침묵 + 이유 기록
                 │ 통과한 관계자 메시지
                 ▼
-        메인 에이전트 (create_deep_agent, Claude Opus 5.5)
+        메인 에이전트 (create_deep_agent, Claude Sonnet 5.5)
           write_todos → interpret_message → update_ledger ──▶ no_change면 침묵
                 │ 출석 변경·번복이면
                 ▼
-          task → correction-analyst (서브에이전트 1개, 읽기 전용)
+          task → correction-analyst (서브에이전트 1개, 읽기 전용, Claude Opus 5.5)
                    read_ledger · search_decisions · read_message 로 이전 결정 탐색
                    → 결정별 cancel / restore / reconfirm / keep + 원문 인용
                 │
@@ -34,7 +34,8 @@ LangChain KR Deep Agents 해커톤 제출작. **모든 데이터는 합성 데�
 | `draft_message` / 전송 (투약보고서 고정 양식, 승인 검사, 보낸 스냅샷) | `margin/drafts.py` |
 | 하지 않는 일 (코드 가드) | `margin/guards.py` |
 | 오프라인 정책 모델 (API 키 없이 같은 그래프를 돌리는 LLM 대역) | `margin/offline.py` |
-| 모델 설정 (Opus 5.5 / Haiku 5.5) | `margin/models.py` |
+| 모델 설정 (역할별: Sonnet 5.5 / Opus 5.5 / Haiku 5.5, 프리셋 `fast`·`opus`) | `margin/models.py` |
+| live 지연 측정 + 판단 회귀 검사 | `bench.py` |
 | SQLite 장부 / 파이프라인 / 결정론적 규칙 (1단계) | `margin/store.py`, `margin/pipeline.py`, `margin/rules.py` |
 | 리플레이 CLI | `replay.py` |
 | 기준 정보 / 이벤트 / 해석 녹화본 | `data/reference.json`, `data/events.jsonl`, `data/interpretations.json` |
@@ -59,7 +60,7 @@ CLI 로그와 같은 파이프라인·에이전트·장부 코드를 그대로 �
 | 메시지 끼워 넣기 | `--inject`와 같다. 보낸 사람·내용·시각. 오프라인에서는 코드 규칙(관계자 아님, 모르는 번호의 아이 언급, 중복)만 판단되고 새 문장 해석은 live가 필요 |
 | 장면으로 가기 | 아침 요약, 같은 소식 다른 채널, 결석 번복 연쇄, 모르는 번호 하원, 서명 없는 의뢰서, 다시 묻지 않기, 원재료 모르는 간식 |
 
-live 모드는 메시지 하나에 30초~1분 걸린다. 판단은 백그라운드에서 돌고, 화면에는 지금 판단 중인 메시지와 에이전트가 부르는 도구가 하나씩 쌓인다 ("Claude가 생각 중 · 32초").
+live 모드에서 판단은 백그라운드에서 돌고, 화면에는 지금 판단 중인 메시지 옆에 **Claude의 생각 요약과 말이 토큰 단위로 자라고**, 부르는 도구가 결과 요약(예: "도윤 출석 → 결석 · 바뀜")과 함께 하나씩 쌓인다. 정정 분석가 안의 생각과 도구는 보라색으로 들여 쓴다. 판단이 끝나면 같은 내용이 메시지마다 "에이전트가 한 일"에 남는다. 오프라인 모드도 정책 모델이 도구 사이에 한 줄 설명을 남겨 같은 칸이 채워진다.
 
 키보드 → 로 한 걸음씩, `자동 재생`으로 흘려 볼 수 있다. 화면 파일은 `web/` (index.html, app.css, app.js), 테스트는 `tests/test_web.py`.
 
@@ -73,15 +74,18 @@ python replay.py --quiet         # 알림만
 python replay.py --agent none    # 에이전트 없이 1단계 코드 경로만 (연쇄 없음)
 python replay.py --db margin.db  # 장부를 파일로 남겨 sqlite3로 열어보기
 
-# Claude로 실제 실행 (메인·정정 분석가·해석 = claude-opus-5-5, 문장 다듬기 = claude-haiku-5-5)
+# Claude로 실제 실행 (메인·해석 = claude-sonnet-5-5, 정정 분석가 = claude-opus-5-5, 문장 다듬기 = claude-haiku-5-5)
+# --models opus 를 붙이면 메인·해석도 Opus (이전 방식)
 # ANTHROPIC_API_KEY 환경 변수가 꼭 필요하다. `ant auth login` 로그인은 langchain-anthropic이 읽지 않는다.
 export ANTHROPIC_API_KEY=...
 export LANGSMITH_TRACING=true LANGSMITH_API_KEY=... LANGSMITH_PROJECT=margin   # 추적 (선택)
 python replay.py --agent live
 python replay.py --agent live --inject "010-0000-1104: 오늘 도윤이 할머니가 데리러 가요" --at 2026-12-14T10:30
 
-python -m pytest                 # 82개, API 키 없이 돈다. live 3개는 키가 있을 때만
-python -m pytest -m live         # 실제 Claude 테스트만
+python -m pytest                 # 93개, API 키 없이 돈다. live 3개는 키가 있을 때만
+python -m pytest -m live         # 실제 Claude 테스트만 (MARGIN_MODELS=opus 로 전부 Opus 배치도)
+python bench.py                  # live 지연 측정 + 오프라인 기준과 결정 비교 (도윤 장면까지)
+python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비교)
 ```
 
 `--inject`는 같은 파이프라인을 탄다. 녹화본에 없는 새 문장은 `interpret_message`가 Claude를 부르므로 `--agent live`가 필요하다. 키가 없으면 `대기`(해석기 없음)로 남는다.
@@ -94,12 +98,25 @@ python -m pytest -m live         # 실제 Claude 테스트만
 
 ### 모델 배치
 
-| 역할 | 모델 | 비고 |
-| --- | --- | --- |
-| 메인 에이전트, `correction-analyst`, `interpret_message` | `claude-opus-5-5` | effort high, 구조화 출력은 `method="json_schema"` (Opus 5.5는 강제 tool_choice를 받지 않음) |
-| `draft_message` 문장 다듬기 | `claude-haiku-5-5` | 사실만. 투약보고서는 LLM 없이 고정 양식 |
+역할마다 모델을 나눈다. 판단 품질이 가장 중요한 **정정 분석가(결석 번복 연쇄)는 어느 배치에서도 Opus**다.
 
-`MARGIN_HIGH_MODEL`, `MARGIN_LOW_MODEL` 환경 변수로 바꿀 수 있다. 이 모델들은 `temperature`를 받지 않으므로 재현성은 녹화본(카세트)과 오프라인 정책 모델로 확보한다.
+| 역할 | `fast` (기본) | `opus` (이전 방식) | 비고 |
+| --- | --- | --- | --- |
+| 메인 에이전트 (절차 따르기, 도구 고르기) | `claude-sonnet-5-5` · effort medium | `claude-opus-5-5` · high | 스트리밍 + 생각 요약 |
+| `interpret_message` | `claude-sonnet-5-5` · medium | `claude-opus-5-5` · high | 구조화 출력 `method="json_schema"`. 대본 속 메시지는 녹화본을 쓰므로 끼워 넣은 새 문장에만 쓰인다 |
+| `correction-analyst` | `claude-opus-5-5` · high | `claude-opus-5-5` · high | 스트리밍 + 생각 요약 |
+| `draft_message` 문장 다듬기 | `claude-haiku-5-5` · low | 같음 | 사실만. 투약보고서는 LLM 없이 고정 양식 |
+
+바꾸는 법: `--models fast|opus` (replay.py, web.py, bench.py) 또는 `MARGIN_MODELS`. 역할별로는 `MARGIN_MAIN_MODEL`, `MARGIN_ANALYST_EFFORT` 같은 환경 변수.
+생각 요약을 끄려면 `MARGIN_SHOW_THINKING=0`. 이 모델들은 `temperature`를 받지 않으므로 재현성은 녹화본(카세트)과 오프라인 정책 모델로 확보한다.
+
+**빠른 모델이 절차를 건너뛰어도 연쇄는 빠지지 않는다.** 출석 줄이 실제로 바뀌었는데 메인 에이전트가 정정 분석가를 부르지 않고 끝내면,
+코드가 같은 실행에 "4단계부터 이어서 하라"를 한 번 더 넣는다 (`AgentRunner._missed_cascade`, 테스트 `test_missed_correction_analyst_is_called_by_code`).
+'하지 않는 일'은 원래부터 모델과 무관하게 코드 가드가 지킨다.
+
+**프롬프트 캐싱.** `create_deep_agent`가 메인과 정정 분석가에 `AnthropicPromptCachingMiddleware`를 붙여 도구 정의·시스템 프롬프트·대화 앞부분을 캐시한다
+(이벤트가 바뀌어도 도구+시스템 프롬프트는 캐시에서 읽음). 해석기는 고정 지시문에 `cache_control`을 건다. 요청 모양은 `tests/test_speed.py`가 고정한다.
+`bench.py`가 이벤트별로 입력 토큰 중 캐시에서 읽은 비율을 보여 준다.
 
 ### 리플레이에서 보이는 연쇄 (12/14 도윤)
 

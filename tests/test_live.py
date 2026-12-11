@@ -1,6 +1,7 @@
 """실제 Claude를 부르는 테스트. ANTHROPIC_API_KEY가 없으면 건너뛴다.
 
-    ANTHROPIC_API_KEY=... python -m pytest -m live
+    ANTHROPIC_API_KEY=... python -m pytest -m live                       # 기본 배치 (Sonnet + 정정 분석가 Opus)
+    MARGIN_MODELS=opus ANTHROPIC_API_KEY=... python -m pytest -m live    # 전부 Opus
 LangSmith에 남기려면 LANGSMITH_TRACING=true LANGSMITH_API_KEY=... 도 함께.
 """
 import os
@@ -22,20 +23,17 @@ def msg(i, hm, sender, text):
 
 @pytest.fixture
 def live_pipe(store):
-    from margin import models
-    from margin.agent import AgentRunner
-    from margin.drafts import llm_writer
-    interp = MessageInterpreter(llm=MessageInterpreter.structured_llm(models.high_model()))
-    runner = AgentRunner(store, main_model=models.high_model(), analyst_model=models.high_model(),
-                         interpreter=interp, writer=llm_writer(models.low_model()))
-    pipe = Pipeline(store, interp, agent=runner)
+    """역할별 모델 배치 그대로 (MARGIN_MODELS=fast|opus). 두 배치 모두 이 테스트를 통과해야 한다."""
+    from margin.agent import live_runner
+    runner = live_runner(store)
+    pipe = Pipeline(store, runner.interpreter, agent=runner)
     pipe.process({"id": "connect", "ts": ts(D1, "07:00"), "type": "connect"})
     return pipe
 
 
 def test_live_interpret_quotes_verbatim(store):
     from margin import models
-    interp = MessageInterpreter(llm=MessageInterpreter.structured_llm(models.high_model()))
+    interp = MessageInterpreter(llm=MessageInterpreter.structured_llm(models.build("interpret")))
     text = "선생님, 도윤이가 밤새 열이 나서 오늘 하루 쉴게요."
     store.save_event(msg("x", "08:10", "010-0000-1104", text), contact_id="g-c04-mom", text=text)
     changes = interp.interpret(msg("x", "08:10", "010-0000-1104", text), store)

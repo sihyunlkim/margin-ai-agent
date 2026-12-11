@@ -386,6 +386,13 @@ details.trace[open] summary::before { content: "▾ "; }
 .thinking-entry .step.in-sub .ico { background: var(--violet); }
 .thinking-entry .step.now .ico { animation: pulse .7s infinite alternate; }
 .thinking-entry .step.now b::after { content: " …"; }
+.step.thought .ico { background: transparent; color: var(--violet); border: 1.5px dashed var(--violet); }
+.step.thought .t-label { display: block; font-size: 11px; font-weight: 600; color: var(--violet); }
+.step.thought .t-text { display: block; color: var(--ink-2); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thinking-entry .step.thought.now .t-text::after { content: "▍"; color: var(--violet); animation: pulse .6s infinite alternate; font-style: normal; }
+.thinking-entry .step.thought.now b::after { content: none; }
+.thinking-entry .right .steps { max-height: 52vh; overflow-y: auto; }
+.step .who-sub { color: var(--violet); font-size: 11.5px; margin-left: 6px; }
 body.thinking .scene, body.thinking .controls .btn { cursor: progress; }
 
 /* 보호자 말 엇갈림, 이전 값 */
@@ -393,3 +400,4 @@ body.thinking .scene, body.thinking .controls .btn { cursor: progress; }
 .note.conflict .tag { color: #fff; background: var(--caution); border-radius: 3px; padding: 0 5px; }
 .change .was { color: var(--ink-2); text-decoration: line-through; text-decoration-color: var(--pencil); }
 .lg.conflict::before { background: #fff; border: 2px solid var(--caution); }
+.thinking-entry .step.thought.in-sub .ico, .subagent .step.thought .ico { background: transparent; color: var(--violet); }
