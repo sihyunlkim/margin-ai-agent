@@ -367,7 +367,19 @@ class AgentRunner:
             "event_id": ev["id"], "ts": ev["ts"], "channel": ev.get("channel"),
             "sender": {"name": contact["name"], "role": contact["role"], "child": child["name"] if child else None},
             "text": ev.get("text"),
-        }, ensure_ascii=False, indent=1))
+        } | self._open_question(ev, contact), ensure_ascii=False, indent=1))
+
+    def _open_question(self, ev: dict, contact: dict) -> dict:
+        """이 보호자에게 열려 있는 하원 확인 질문. 짧은 답('네', '보내지 마세요')을 질문과 이어서 읽게 함께 준다."""
+        from .rules import open_pickup_question
+        ask = open_pickup_question(self.store, contact, (ev.get("ts") or "")[:10])
+        if ask is None:
+            return {}
+        row, d = ask
+        return {"open_question": {
+            "kind": "하원_확인", "ledger_id": row["id"], "held_row": row["content"], "asked": d["content"],
+            "note": "이 메시지는 위 질문에 대한 답일 수 있다. 허락이면 하원 줄을 '확인됨'(인계), 거절이면 '거절됨'(인계 안 함)으로 "
+                    "바꾸고, 판단이 안 서면 보류로 두고 선생님께 알린다. 무관한 메시지로 넘기지 않는다."}}
 
     def handle(self, ev: dict, contact: dict) -> list[Outcome]:
         from langchain_core.messages import HumanMessage

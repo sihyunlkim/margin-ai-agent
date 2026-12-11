@@ -44,8 +44,8 @@
 {"id": "e29a", "ts": "2026-12-15T13:50:00+09:00", "type": "teacher_decision", "draft": {"kind": "인수인계"}, "decision": "approve"}
 {"id": "e30", "ts": "2026-12-15T14:00:00+09:00", "type": "tick"}
 {"id": "e30a", "ts": "2026-12-15T14:20:00+09:00", "type": "message", "channel": "sms", "sender": "010-5555-0303", "text": "안녕하세요, 예준이 이모인데요. 지금 어린이집 앞인데 예준이 데리고 가도 될까요?"}
-{"id": "e30b", "ts": "2026-12-15T14:22:00+09:00", "type": "teacher_decision", "draft": {"recipient": "예준 엄마", "kind": "하원_확인"}, "decision": "approve"}
-{"id": "e30c", "ts": "2026-12-15T14:25:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1108", "text": "네 이모 맞아요. 보내 주세요."}
+{"id": "e30a2", "ts": "2026-12-15T14:22:00+09:00", "type": "teacher_decision", "draft": {"recipient": "예준 엄마", "kind": "하원_확인"}, "decision": "approve"}
+{"id": "e30a3", "ts": "2026-12-15T14:25:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1108", "text": "네 이모 맞아요. 보내 주세요."}
 {"id": "e30b", "ts": "2026-12-15T14:28:00+09:00", "type": "teacher_action", "action": "pickup_done", "child": "윤서", "by": "박선생님"}
 {"id": "e30c", "ts": "2026-12-15T14:31:00+09:00", "type": "tick"}
 {"id": "e30d", "ts": "2026-12-15T14:38:00+09:00", "type": "teacher_action", "action": "med_check", "child": "이준", "key": "감기시럽@14:30", "by": "박선생님"}
