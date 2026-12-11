@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Margin · 햇살반 장부</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Margin</h1>
+    <p class="class-name" id="className">햇살반 · 만 2세</p>
+  </div>
+  <div class="clock" aria-live="polite">
+    <span class="clock-date" id="clockDate"></span>
+    <span class="clock-time" id="clockTime"></span>
+  </div>
+  <div class="controls" role="toolbar" aria-label="재생">
+    <button class="btn primary" data-step="one" title="다음 이벤트 하나 (단축키 →)">다음 메시지</button>
+    <button class="btn" data-step="alert">다음 알림까지</button>
+    <button class="btn" data-step="day">이 날 끝까지</button>
+    <button class="btn ghost" id="playBtn" aria-pressed="false">자동 재생</button>
+    <button class="btn ghost" data-step="all">끝까지</button>
+    <button class="btn ghost" id="resetBtn">처음부터</button>
+  </div>
+  <div class="modes">
+    <label class="seg" title="판단을 내리는 모델">
+      <span>판단</span>
+      <select id="agentSel">
+        <option value="offline">오프라인 정책 모델</option>
+        <option value="live">Claude (live)</option>
+      </select>
+    </label>
+    <label class="seg" title="승인 대기 초안을 누가 결정하나">
+      <span>승인</span>
+      <select id="decSel">
+        <option value="script">대본대로</option>
+        <option value="manual">내가 직접</option>
+      </select>
+    </label>
+  </div>
+  <div class="progress" aria-hidden="true"><div class="progress-bar" id="progressBar"></div></div>
+</header>
+
+<nav class="scenes" aria-label="장면으로 가기">
+  <span class="scenes-label">장면으로 가기</span>
+  <div id="scenes" class="scene-list"></div>
+</nav>
+
+<main class="board">
+  <section class="col timeline-col" aria-label="메시지와 판단">
+    <div class="col-head">
+      <h2>들어온 메시지와 Margin의 판단</h2>
+      <div class="filters">
+        <label><input type="checkbox" id="showSilence" checked> 침묵도 보기</label>
+        <label><input type="checkbox" id="showTicks"> 시각 확인 보기</label>
+      </div>
+    </div>
+    <ol class="flow" aria-label="Margin이 메시지를 읽는 순서">
+      <li>메시지 도착</li><li>관계자인가</li><li>이미 받은 내용인가</li><li>에이전트가 해석</li><li>장부가 바뀌나</li><li>보낼 일은 선생님 승인</li>
+    </ol>
+    <div class="legend">
+      <span class="lg alert">알림</span><span class="lg cascade">연쇄</span><span class="lg silence">침묵 (이유와 함께)</span>
+      <span class="lg baseline">기준선</span><span class="lg record">기록</span><span class="lg pending">보류</span>
+    </div>
+    <div id="timeline" class="timeline"></div>
+    <div id="busy" class="busy" hidden><span class="dot"></span><span id="busyText">판단하는 중</span></div>
+  </section>
+
+  <section class="col ledger-col" aria-label="장부">
+    <div class="col-head">
+      <h2>아이별 장부</h2>
+      <div id="dateTabs" class="tabs" role="tablist"></div>
+    </div>
+    <div id="ledger" class="ledger"></div>
+  </section>
+
+  <aside class="col rail" aria-label="선생님 확인">
+    <section class="panel approvals">
+      <h2>승인 대기 <span class="count" id="pendingCount">0</span></h2>
+      <p class="hint" id="decHint"></p>
+      <div id="drafts"></div>
+    </section>
+    <section class="panel">
+      <h2>보낸 메시지와 거절</h2>
+      <div id="outbox" class="outbox"></div>
+    </section>
+    <section class="panel inject">
+      <h2>메시지 끼워 넣기</h2>
+      <form id="injectForm">
+        <label>보낸 사람
+          <input list="contactList" id="injSender" placeholder="010-0000-1104 또는 모르는 번호" required>
+          <datalist id="contactList"></datalist>
+        </label>
+        <label>내용
+          <textarea id="injText" rows="3" placeholder="선생님, 오늘 서아 일찍 데리러 갈게요." required></textarea>
+        </label>
+        <label>시각 <span class="sub">비우면 지금</span>
+          <input type="datetime-local" id="injAt" step="60">
+        </label>
+        <button class="btn primary" type="submit">이 메시지 보내 보기</button>
+      </form>
+      <div class="examples" id="examples"></div>
+      <p class="hint" id="injHint"></p>
+    </section>
+  </aside>
+</main>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

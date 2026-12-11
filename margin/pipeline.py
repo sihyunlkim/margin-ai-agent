@@ -312,7 +312,8 @@ class Pipeline:
         ts, m = ev["ts"], ev.get("draft", {})
         cid = self.store.child_id(m["child"]) if m.get("child") else None
         cands = [d for d in self.store.drafts(status="초안")
-                 if (not m.get("recipient") or m["recipient"] in d["recipient"])
+                 if (not m.get("id") or d["id"] == int(m["id"]))   # 웹 화면의 승인/거절 버튼은 초안 id로 고른다
+                 and (not m.get("recipient") or m["recipient"] in d["recipient"])
                  and (cid is None or d["child_id"] == cid) and (not m.get("kind") or d["kind"] == m["kind"])]
         if not cands:
             return [Outcome(ev["id"], ts, SILENCE, "no_pending_draft", f"결정할 승인 대기 초안 없음: {m}")]
