@@ -59,6 +59,8 @@ CLI 로그와 같은 파이프라인·에이전트·장부 코드를 그대로 �
 | 메시지 끼워 넣기 | `--inject`와 같다. 보낸 사람·내용·시각. 오프라인에서는 코드 규칙(관계자 아님, 모르는 번호의 아이 언급, 중복)만 판단되고 새 문장 해석은 live가 필요 |
 | 장면으로 가기 | 아침 요약, 같은 소식 다른 채널, 결석 번복 연쇄, 모르는 번호 하원, 서명 없는 의뢰서, 다시 묻지 않기, 원재료 모르는 간식 |
 
+live 모드는 메시지 하나에 30초~1분 걸린다. 판단은 백그라운드에서 돌고, 화면에는 지금 판단 중인 메시지와 에이전트가 부르는 도구가 하나씩 쌓인다 ("Claude가 생각 중 · 32초").
+
 키보드 → 로 한 걸음씩, `자동 재생`으로 흘려 볼 수 있다. 화면 파일은 `web/` (index.html, app.css, app.js), 테스트는 `tests/test_web.py`.
 
 ### 실행
@@ -78,7 +80,7 @@ export LANGSMITH_TRACING=true LANGSMITH_API_KEY=... LANGSMITH_PROJECT=margin   #
 python replay.py --agent live
 python replay.py --agent live --inject "010-0000-1104: 오늘 도윤이 할머니가 데리러 가요" --at 2026-12-14T10:30
 
-python -m pytest                 # 76개, API 키 없이 돈다. live 3개는 키가 있을 때만
+python -m pytest                 # 82개, API 키 없이 돈다. live 3개는 키가 있을 때만
 python -m pytest -m live         # 실제 Claude 테스트만
 ```
 
@@ -205,6 +207,7 @@ LLM이 쓴 이유에는 `sent_snapshots id 1, ledger_id 4`, `근거: e10` 같은
 | 규칙 | 결과 | 테스트 |
 | --- | --- | --- |
 | 연락처에 없는 발신자 | 내용을 읽지 않고 침묵 (`sender_not_contact`) | `test_non_contact_is_ignored_with_reason` |
+| 같은 아이의 다른 보호자가 60분 안에 출석·하원을 다르게 말함 | 최신 말로 반영하되 "보호자 말이 엇갈림" 알림 (`guardian_conflict`). 같은 보호자의 번복은 해당 없음 | `test_two_guardians_contradicting_is_flagged_to_teacher`, `test_agent_flags_contradicting_guardians` |
 | 모르는 발신자가 우리 반 아이 이름을 언급 | 하원 `보류` + "보호자 확인 필요" 알림 | `test_unknown_sender_naming_child_needs_guardian_check` |
 | 같은 날 같은 관계자가 같은 내용 재전송 (채널 무관) | 침묵 (`duplicate_message`) | `test_exact_resend_is_silent_duplicate` |
 | 다른 말로 같은 소식 (카톡 + 키즈노트) | 장부 변화 없음 → 침묵 (`ledger_unchanged`) | `test_same_news_on_second_channel_is_silent_no_ledger_change` |

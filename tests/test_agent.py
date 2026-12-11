@@ -217,3 +217,14 @@ def test_inject_without_api_key_waits(agent_pipe):
     pipe = agent_pipe({})
     outs = pipe.process(msg("n", "10:00", MOM_DOYUN, "내일 할머니가 데리러 가요"))
     assert actions(outs) == [("pending", "needs_interpretation")]
+
+
+def test_agent_flags_contradicting_guardians(agent_pipe):
+    pipe = agent_pipe({
+        "d": [{"child": "도윤", "date": D1, "item": "출석", "content": "등원", "quote": "오늘 등원해요"}],
+        "m": [{"child": "도윤", "date": D1, "item": "출석", "content": "결석", "quote": "오늘 결석할게요"}],
+    })
+    pipe.process(msg("d", "08:00", "010-0000-1204", "오늘 등원해요"))
+    outs = pipe.process(msg("m", "08:05", MOM_DOYUN, "오늘 결석할게요"))
+    codes = [o.reason_code for o in outs]
+    assert "guardian_conflict" in codes and codes.index("guardian_conflict") == codes.index("ledger_changed") + 1

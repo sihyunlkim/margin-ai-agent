@@ -252,3 +252,40 @@ def test_tools_interface(make_pipe, store):
     assert found["decisions"][0]["reason_code"] == "ledger_changed"
     assert found["ledger_history"]
     json.dumps(found, ensure_ascii=False)   # 도구 결과는 JSON 직렬화 가능해야 함
+
+
+# ---------------------------------------------------------------- 보호자 말 엇갈림
+DAD_DOYUN = "010-0000-1204"     # 도윤 아빠
+COMING = {"child": "도윤", "date": D1, "item": "출석", "content": "등원", "quote": "오늘 등원합니다"}
+ABSENT_ = {"child": "도윤", "date": D1, "item": "출석", "content": "결석", "quote": "오늘 쉴게요"}
+
+
+def test_reversal_reason_shows_previous_value(make_pipe):
+    pipe = make_pipe({"a": [ABSENT_], "b": [{**COMING, "quote": "등원합니다"}]})
+    pipe.process(msg("a", "08:00", MOM_DOYUN, "오늘 쉴게요"))
+    o = pipe.process(msg("b", "08:30", MOM_DOYUN, "열 내려서 등원합니다"))[0]
+    assert o.reason == "장부 변경: 도윤 12-14 출석 · 결석 → 등원"      # "출석 → 등원"만으로는 무엇이 바뀌었는지 안 보임
+
+
+def test_two_guardians_contradicting_is_flagged_to_teacher(make_pipe):
+    pipe = make_pipe({"d": [COMING], "m": [ABSENT_]})
+    pipe.process(msg("d", "08:00", DAD_DOYUN, "오늘 등원합니다"))
+    outs = pipe.process(msg("m", "08:05", MOM_DOYUN, "오늘 쉴게요"))
+    assert actions(outs) == [("alert", "ledger_changed"), ("alert", "guardian_conflict")]
+    c = outs[1]
+    assert "도윤 아빠" in c.reason and "도윤 엄마" in c.reason and "'등원'" in c.reason and "'결석'" in c.reason
+    assert c.details["earlier"]["quote"] == "오늘 등원합니다"
+
+
+def test_same_guardian_changing_mind_is_not_a_conflict(make_pipe):
+    pipe = make_pipe({"a": [COMING], "b": [ABSENT_]})
+    pipe.process(msg("a", "08:00", MOM_DOYUN, "오늘 등원합니다"))
+    outs = pipe.process(msg("b", "08:05", MOM_DOYUN, "오늘 쉴게요"))
+    assert "guardian_conflict" not in [o.reason_code for o in outs]
+
+
+def test_guardians_hours_apart_is_not_a_conflict(make_pipe):
+    pipe = make_pipe({"d": [COMING], "m": [ABSENT_]})
+    pipe.process(msg("d", "08:00", DAD_DOYUN, "오늘 등원합니다"))
+    outs = pipe.process(msg("m", "10:30", MOM_DOYUN, "오늘 쉴게요"))
+    assert "guardian_conflict" not in [o.reason_code for o in outs]

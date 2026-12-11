@@ -335,7 +335,7 @@ details.trace[open] summary::before { content: "▾ "; }
 .example:hover { border-color: var(--violet); }
 .example small { display: block; color: var(--pencil); }
 
-.busy { display: flex; align-items: center; gap: 8px; padding: 12px 20px; color: var(--violet); font-size: 13px; }
+.busy-unused { display: flex; align-items: center; gap: 8px; padding: 12px 20px; color: var(--violet); font-size: 13px; }
 .busy[hidden] { display: none; }
 .busy .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--violet); animation: pulse 1s infinite alternate; }
 @keyframes pulse { from { opacity: .25; } to { opacity: 1; } }
@@ -368,3 +368,28 @@ details.trace[open] summary::before { content: "▾ "; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ── 생각 중 (live 판단은 수십 초) ─────────────── */
+.think-badge {
+  margin-top: 4px; font-size: 12px; color: var(--ink); background: var(--highlight);
+  border-radius: 999px; padding: 1px 9px; align-self: flex-start; animation: pulse 1.2s infinite alternate;
+}
+.think-badge[hidden] { display: none; }
+.thinking-entry { margin: 6px 0 0; background: linear-gradient(90deg, rgba(106, 77, 244, .05), rgba(106, 77, 244, .1)); border-top: 1.5px dashed var(--violet); border-bottom: 1.5px dashed var(--violet); }
+.thinking-entry[hidden] { display: none; }
+.think-head { display: flex; align-items: center; gap: 8px; color: var(--violet); font-size: 14px; }
+.think-head .secs { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 12.5px; }
+.think-head .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--violet); animation: pulse .9s infinite alternate; }
+.think-sub { margin: 0; font-size: 12px; color: var(--ink-2); }
+.think-sub:empty { display: none; }
+.thinking-entry .step.in-sub { margin-left: 18px; }
+.thinking-entry .step.in-sub .ico { background: var(--violet); }
+.thinking-entry .step.now .ico { animation: pulse .7s infinite alternate; }
+.thinking-entry .step.now b::after { content: " …"; }
+body.thinking .scene, body.thinking .controls .btn { cursor: progress; }
+
+/* 보호자 말 엇갈림, 이전 값 */
+.note.conflict { background: #fff; border: 2px solid var(--caution); border-radius: 6px; }
+.note.conflict .tag { color: #fff; background: var(--caution); border-radius: 3px; padding: 0 5px; }
+.change .was { color: var(--ink-2); text-decoration: line-through; text-decoration-color: var(--pencil); }
+.lg.conflict::before { background: #fff; border: 2px solid var(--caution); }
