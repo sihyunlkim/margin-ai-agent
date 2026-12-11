@@ -36,7 +36,7 @@ async function act(path, body, opts = {}) {
       render(Infinity, { noScroll: true });
       showThinking(true);
       while (S.job) {
-        await sleep(800);
+        await sleep(450);   // 생각이 토큰 단위로 자라는 게 보이도록 자주 묻는다
         S = await api("/api/state");
         renderThinking();
       }
@@ -80,14 +80,19 @@ function renderThinking(first = false) {
   const left = ev ? `<div class="meta"><time>${hm(ev.ts)}</time>${ev.sender_name ? `<span class="who">${esc(ev.sender_name)}</span>` : ev.sender ? `<span class="who stranger">${esc(ev.sender)}</span>` : ""}${ev.channel ? `<span class="chan">${esc(ev.channel)}</span>` : ""}</div>
       <div class="bubble">${esc(ev.text)}</div>` : `<div class="meta">준비 중</div>`;
   const steps = j.steps.map((s, i) => {
-    const [ico, name] = TOOL[s.tool] || ["·", s.tool];
     const last = i === j.steps.length - 1 && !s.done;
-    return `<li class="step${s.sub ? " in-sub" : ""}${last ? " now" : ""}"><span class="ico" aria-hidden="true">${ico}</span><span class="body"><b>${esc(name)}</b>${s.sub ? '<span class="sum">정정 분석가</span>' : ""}</span></li>`;
+    const cls = `${s.sub ? " in-sub" : ""}${last ? " now" : ""}`;
+    if (s.tool === THOUGHT) return thoughtHTML(s, cls);
+    const [ico, name] = TOOL[s.tool] || ["·", s.tool];
+    const sum = s.done ? stepSummary(s) : "";
+    return `<li class="step${cls}"><span class="ico" aria-hidden="true">${ico}</span><span class="body"><b>${esc(name)}</b>${s.sub ? '<span class="who-sub">정정 분석가</span>' : ""}${sum ? `<span class="sum">${sum}</span>` : ""}</span></li>`;
   }).join("");
   box.innerHTML = `<div class="left">${left}</div>
     <div class="right"><div class="think-head"><span class="dot"></span><b>${who}가 ${esc(j.label)}</b><span class="secs">${secs}초</span></div>
-    <p class="think-sub">${S.agent === "live" ? "메시지 하나에 30초에서 1분쯤 걸려요. 도구를 부를 때마다 아래에 쌓입니다." : ""}</p>
+    <p class="think-sub">${S.agent === "live" ? "Claude가 생각하는 내용과 부르는 도구가 생기는 대로 아래에 쌓입니다." : ""}</p>
     <ul class="steps">${steps || '<li class="step now"><span class="ico">…</span><span class="body"><b>모델이 계획을 세우는 중</b></span></li>'}</ul></div>`;
+  const ul = box.querySelector(".right .steps");
+  if (ul) ul.scrollTop = ul.scrollHeight;   // 자라는 생각의 끝을 보이게
   if (first || box.hidden) {
     box.hidden = false;
     box.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -277,7 +282,8 @@ function pathHTML(l) {
     else if (l.outcomes.some((o) => o.action === "baseline")) p.push(["stop", "연결 전 이력 → 기준선"]);
     else {
       p.push(["", "중복 아님 ✓"]);
-      if (l.steps.length) p.push(["agent", `에이전트 도구 ${l.steps.length}번`]);
+      const nTools = toolSteps(l.steps).length;
+      if (nTools) p.push(["agent", `에이전트 도구 ${nTools}번`]);
       else if (t === "med_form") p.push(["", "정형 양식 → 코드가 읽음"]);
       if (codes.has("ledger_unchanged") || codes.has("no_ledger_content")) p.push(["stop", "장부 그대로 → 침묵"]);
     }
@@ -326,7 +332,16 @@ function stepSummary(s) {
   }
 }
 
+const THOUGHT = "_thought";
+const toolSteps = (steps) => steps.filter((s) => s.tool !== THOUGHT);
+
+function thoughtHTML(s, cls = "") {
+  const label = s.kind === "thinking" ? "생각" : "말";
+  return `<li class="step thought${cls}"><span class="ico" aria-hidden="true">${s.kind === "thinking" ? "…" : "“"}</span><span class="body"><span class="t-label">${label}${s.sub ? " · 정정 분석가" : ""}</span><span class="t-text">${esc(s.text || "")}</span></span></li>`;
+}
+
 function stepHTML(s) {
+  if (s.tool === THOUGHT) return thoughtHTML(s);
   const [ico, name] = TOOL[s.tool] || ["·", s.tool];
   return `<li class="step"><span class="ico" aria-hidden="true">${ico}</span><span class="body"><b>${esc(name)}</b><span class="sum">${stepSummary(s)}</span></span></li>`;
 }
@@ -342,6 +357,7 @@ function recsHTML(o) {
 function traceHTML(l) {
   if (!l.steps.length) return "";
   const hasTask = l.steps.some((s) => s.tool === "task");
+  const nThought = l.steps.filter((s) => s.tool === THOUGHT).length;
   const open = openTraces.has(l.seq) || (hasTask && !closedTraces.has(l.seq));
   let html = "", i = 0;
   const steps = l.steps;
@@ -355,9 +371,9 @@ function traceHTML(l) {
       html += `<li class="subagent"><span class="sa-title">정정 분석가 (서브에이전트 · 읽기 전용)</span><ul class="steps">${sub}</ul>${recsHTML(s.output)}</li>`;
     } else { html += stepHTML(s); i++; }
   }
-  const n = steps.length;
+  const n = toolSteps(steps).length;
   return `<details class="trace" data-seq="${l.seq}"${open ? " open" : ""}>
-    <summary>에이전트가 한 일 · 도구 ${n}번${hasTask ? " · 정정 분석가 포함" : ""}</summary><ul class="steps">${html}</ul></details>`;
+    <summary>에이전트가 한 일 · 도구 ${n}번${nThought ? ` · 생각 ${nThought}칸` : ""}${hasTask ? " · 정정 분석가 포함" : ""}</summary><ul class="steps">${html}</ul></details>`;
 }
 
 // ── 장부 ───────────────────────────────────────────

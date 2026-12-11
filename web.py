@@ -2,7 +2,8 @@
 """Margin 웹 데모: 리플레이를 브라우저에서 한 단계씩 보고, 초안을 직접 승인·거절하고, 메시지를 끼워 넣는다.
 
     python web.py                    # http://127.0.0.1:8000 (오프라인 정책 모델, API 키 불필요)
-    python web.py --agent live       # Claude로 실제 실행 (ANTHROPIC_API_KEY 필요)
+    python web.py --agent live       # Claude로 실제 실행 (ANTHROPIC_API_KEY 필요). 생각과 도구 호출이 실시간으로 보인다
+    python web.py --agent live --models opus   # 전부 Opus (이전 방식)
     python web.py --port 8080 --open # 다른 포트, 브라우저 자동으로 열기
 
 추가 의존성 없음 (표준 라이브러리 http.server). 판단은 replay.py와 같은 파이프라인·에이전트·장부 코드가 한다.
@@ -83,7 +84,43 @@ class TraceRecorder(BaseCallbackHandler):
         self.open: dict = {}
 
     def reset(self):
-        self.steps, self.open = [], {}
+        self.steps, self.open, self.thoughts, self.streamed = [], {}, {}, set()
+
+    # -------------------------------------------------- 생각 (live: 토큰 단위 스트리밍, 오프라인: 정책 모델의 한 줄 설명)
+    def _think(self, run_id, kind: str, text: str):
+        """같은 모델 호출 안에서 같은 종류(생각 요약 / 말)가 이어지면 한 칸에 덧붙인다."""
+        if not text:
+            return
+        cur = self.thoughts.get(run_id)
+        if cur is None or cur["kind"] != kind or (self.steps and self.steps[-1] is not cur):
+            if cur is not None:
+                cur["output"] = "done"
+            cur = {"tool": THOUGHT, "kind": kind, "text": "", "sub": self._inside_task(run_id), "args": None,
+                   "output": None}
+            self.steps.append(cur)
+            self.thoughts[run_id] = cur
+        cur["text"] += text
+
+    def on_llm_new_token(self, token, *, chunk=None, run_id, parent_run_id=None, **kw):
+        msg = getattr(chunk, "message", None)
+        parts = _content_parts(msg.content) if msg is not None else [("say", token or "")]
+        for kind, text in parts:
+            if text:
+                self.streamed.add(run_id)
+                self._think(run_id, kind, text)
+
+    def on_llm_end(self, response, *, run_id, **kw):
+        if run_id not in self.streamed:   # 스트리밍이 아닌 모델(오프라인 정책 등): 끝난 메시지에서 한 번에
+            try:
+                msg = response.generations[0][0].message
+            except (AttributeError, IndexError):
+                msg = None
+            for kind, text in _content_parts(getattr(msg, "content", "")):
+                self._think(run_id, kind, text)
+        cur = self.thoughts.pop(run_id, None)
+        if cur is not None:
+            cur["output"] = "done"
+            cur["text"] = _clip(cur["text"].strip(), 2400)
 
     def _inside_task(self, run_id) -> bool:
         p = self.parent.get(run_id)
@@ -131,6 +168,24 @@ class TraceRecorder(BaseCallbackHandler):
             step["output"] = {"error": str(error)[:300]}
 
 
+THOUGHT = "_thought"
+
+
+def _content_parts(content) -> list[tuple[str, str]]:
+    """모델 출력(문자열 또는 블록 목록) → [(thinking|say, 글)]. 도구 호출 블록은 도구 단계에서 따로 보인다."""
+    if isinstance(content, str):
+        return [("say", content)] if content else []
+    out = []
+    for b in content or []:
+        if not isinstance(b, dict):
+            continue
+        if b.get("type") == "thinking":
+            out.append(("thinking", b.get("thinking") or ""))
+        elif b.get("type") == "text":
+            out.append(("say", b.get("text") or ""))
+    return out
+
+
 def _maybe_json(s):
     if isinstance(s, str):
         try:
@@ -149,6 +204,17 @@ def _clip(v, n: int = 1200):
     if isinstance(v, list):
         return [_clip(x, n) for x in v[:30]]
     return v
+
+
+def live_step(s: dict) -> dict:
+    """판단 중 화면에 보낼 한 단계. 생각은 마지막 부분만 (계속 자라므로), 도구는 화면 요약에 쓰는 인자·결과까지."""
+    out = {"tool": s["tool"], "sub": s["sub"], "done": s["output"] is not None}
+    if s["tool"] == THOUGHT:
+        text = s["text"]
+        out.update(kind=s["kind"], text=("…" + text[-700:]) if len(text) > 700 else text)
+    else:
+        out.update(args=s.get("args"), output=s.get("output"))
+    return out
 
 
 class Demo:
@@ -194,8 +260,7 @@ class Demo:
         if job is None:
             return None
         info = {"label": job["label"], "elapsed": round(time.time() - job["started_at"], 1),
-                "steps": [{"tool": s["tool"], "sub": s["sub"], "done": s["output"] is not None}
-                          for s in list(self.recorder.steps)]}
+                "steps": [live_step(s) for s in list(self.recorder.steps)]}
         if cur:
             info["event"] = cur
         return info
@@ -442,16 +507,22 @@ def main(argv=None):
     p.add_argument("--agent", choices=["offline", "live", "none"], default="offline")
     p.add_argument("--decisions", choices=["script", "manual"], default="script",
                    help="script: 대본의 선생님 결정대로 · manual: 승인/거절을 화면에서 직접")
+    p.add_argument("--models", choices=["fast", "opus"],
+                   help="live 모델 배치. fast(기본): 메인·해석 Sonnet, 정정 분석가 Opus · opus: 전부 Opus")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
     p.add_argument("--open", action="store_true", help="브라우저를 자동으로 연다")
     a = p.parse_args(argv)
+    if a.models:
+        os.environ["MARGIN_MODELS"] = a.models
     if a.agent == "live" and not models.has_api_key():
         sys.exit("--agent live 에는 ANTHROPIC_API_KEY 환경 변수가 필요합니다.")
     demo = Demo(a.agent, a.decisions)
     srv = QuietServer((a.host, a.port), make_handler(demo))
     url = f"http://{a.host}:{a.port}"
     print(f"Margin 웹 데모 · {url} · 에이전트: {a.agent}" + (f" · {tracing.status()}" if tracing.status() else ""))
+    if a.agent == "live":
+        print(f"모델 ({models.preset_name()}): {models.summary()}")
     if a.open:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:

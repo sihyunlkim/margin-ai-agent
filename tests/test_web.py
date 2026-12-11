@@ -30,7 +30,7 @@ def test_reversal_shows_analyst_steps_and_cascade():
     assert e10["event"]["id"] == "e10"
     tools = [s["tool"] for s in e10["steps"]]
     assert "task" in tools and "update_ledger" in tools
-    sub = [s["tool"] for s in e10["steps"] if s["sub"]]
+    sub = [s["tool"] for s in e10["steps"] if s["sub"] and s["tool"] != web.THOUGHT]
     assert sub and set(sub) <= {"read_ledger", "read_message", "search_decisions"}   # 정정 분석가는 읽기만
     task = next(s for s in e10["steps"] if s["tool"] == "task")
     assert {r["action"] for r in task["output"]["recommendations"]} == {"reconfirm", "restore"}
@@ -130,3 +130,44 @@ def test_slow_judgement_runs_in_background_and_server_keeps_answering():
     finally:
         gate.set()
         srv.shutdown()
+
+
+# ---------------------------------------------------------------------- 생각 스트리밍
+def test_thoughts_are_recorded_between_tool_calls_and_inside_analyst():
+    d = web.Demo("offline")
+    d.step("scene", "e10")
+    steps = d.log[-1]["steps"]
+    thoughts = [s for s in steps if s["tool"] == web.THOUGHT]
+    assert thoughts and all(s["output"] == "done" and s["text"] for s in thoughts)
+    assert any("정정 분석가" in s["text"] and not s["sub"] for s in thoughts)     # 메인: 왜 맡기는지
+    assert any(s["sub"] for s in thoughts)                                         # 정정 분석가 안의 생각
+    i = next(i for i, s in enumerate(steps) if s["tool"] == "task")
+    assert steps[i - 1]["tool"] == web.THOUGHT                                     # 도구를 부르기 직전에 이유
+
+
+def test_streamed_thinking_tokens_grow_one_live_entry():
+    """live: 토큰마다 on_llm_new_token이 온다. 생각 요약과 말이 각각 한 칸에서 자라고, 끝나면 done."""
+    from uuid import uuid4
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+    rec = web.TraceRecorder()
+    rec.reset()
+    run = uuid4()
+    rec.on_chat_model_start({}, [], run_id=run, parent_run_id=None)
+    for part in ("도윤이 결석", "이 번복됐다. ", "보낸 취소가 있는지 본다."):
+        chunk = ChatGenerationChunk(message=AIMessageChunk(content=[{"type": "thinking", "thinking": part, "index": 0}]))
+        rec.on_llm_new_token("", chunk=chunk, run_id=run)
+    live = web.live_step(rec.steps[0])
+    assert live["kind"] == "thinking" and live["text"].startswith("도윤이 결석이 번복") and not live["done"]
+    rec.on_llm_new_token("정정 분석가에게 맡길게요.", chunk=ChatGenerationChunk(
+        message=AIMessageChunk(content=[{"type": "text", "text": "정정 분석가에게 맡길게요.", "index": 1}])), run_id=run)
+    rec.on_llm_end(None, run_id=run)
+    assert [(s["kind"], s["output"]) for s in rec.steps] == [("thinking", "done"), ("say", "done")]
+    assert len(rec.steps) == 2                                                     # 끝난 뒤 중복으로 다시 넣지 않음
+
+
+def test_live_job_steps_carry_args_for_summaries():
+    s = web.live_step({"tool": "update_ledger", "sub": False, "args": {"item": "출석"}, "output": {"result": "updated"}})
+    assert s["args"]["item"] == "출석" and s["done"]
+    long = web.live_step({"tool": web.THOUGHT, "kind": "thinking", "sub": False, "text": "가" * 2000, "output": None})
+    assert len(long["text"]) <= 701 and long["text"].startswith("…")

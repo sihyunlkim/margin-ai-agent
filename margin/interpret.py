@@ -89,6 +89,15 @@ def normalize(store: Store, changes: list[dict]) -> list[dict]:
     return out
 
 
+def interpret_messages(event: dict, store: Store) -> list:
+    """고정 지시문(캐시) + 이번 메시지. 지시문은 이벤트마다 같으므로 cache_control로 다시 읽지 않게 한다
+    (최소 캐시 길이보다 짧으면 API가 조용히 캐시하지 않을 뿐, 오류는 없다)."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+    return [SystemMessage(content=[{"type": "text", "text": INTERPRET_SYSTEM,
+                                    "cache_control": {"type": "ephemeral"}}]),
+            HumanMessage(_prompt(event, store))]
+
+
 class MessageInterpreter:
     """녹화본 우선, 없으면 LLM. Pipeline의 Interpreter 프로토콜도 만족한다."""
 
@@ -110,7 +119,7 @@ class MessageInterpreter:
         if event["id"] in self.cassette:
             raw, source = self.cassette[event["id"]], "recorded"
         elif self.llm is not None:
-            res = self.llm.invoke([("system", INTERPRET_SYSTEM), ("human", _prompt(event, store))])
+            res = self.llm.invoke(interpret_messages(event, store))
             res = res if isinstance(res, Interpretation) else Interpretation.model_validate(res)
             raw, source = [c.model_dump() for c in res.changes], "llm"
         else:

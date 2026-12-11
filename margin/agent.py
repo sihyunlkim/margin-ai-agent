@@ -291,6 +291,12 @@ def _send_description(store: Store):
     return describe
 
 
+# 프롬프트 캐싱: create_deep_agent가 메인 에이전트와 정정 분석가 모두에 AnthropicPromptCachingMiddleware를 붙인다.
+# 도구 정의 마지막, 시스템 프롬프트 마지막, 대화 끝(top-level)에 중단점 3개 → 이벤트가 바뀌어도 도구+시스템 프롬프트는
+# 캐시에서 읽고, 한 이벤트 안의 도구 반복은 앞부분 대화를 캐시에서 읽는다. 시스템 프롬프트에 시각·id 같은 바뀌는 값을
+# 넣지 않는 것이 조건이다 (이벤트 정보는 사람 메시지로만 넣는다). tests/test_speed.py가 요청 모양을 고정한다.
+
+
 def build_agent(store: Store, session: Session, *, main_model, analyst_model, interpreter: MessageInterpreter,
                 drafter: Drafter, outbox: Outbox, checkpointer=None):
     from deepagents import create_deep_agent
@@ -367,6 +373,10 @@ class AgentRunner:
         self.session.begin(ev, contact)
         result = self.graph.invoke({"messages": [HumanMessage(self._prompt(ev, contact))]},
                                    self._config(ev["id"], ev))
+        missed = self._missed_cascade(result)
+        if missed:   # 출석이 바뀌었는데 정정 분석가를 부르지 않고 끝냄 → 같은 thread에서 한 번 더 시킨다
+            result = self.graph.invoke({"messages": [HumanMessage(self._cascade_nudge(ev, missed))]},
+                                       self._config(ev["id"], ev))
         outs = self._finish(ev["id"], result)
         if not outs:
             final = result["messages"][-1].content if result.get("messages") else ""
@@ -377,6 +387,27 @@ class AgentRunner:
                 outs = [Outcome(ev["id"], ev["ts"], SILENCE, "agent_no_action",
                                 f"에이전트 판단: 장부 변화 없음 · {str(final)[:120]}")]
         return outs
+
+    def _missed_cascade(self, result: dict) -> Outcome | None:
+        """연쇄 분석 안전망 (모델과 무관하게 코드가 확인한다).
+        이번 이벤트로 출석 줄이 실제로 바뀌었는데 실행이 correction-analyst를 한 번도 부르지 않고 끝났으면 그 결정을 돌려준다.
+        빠른 모델이 절차 4단계를 건너뛰어도 결석·번복 연쇄(대체식·투약·하원)가 빠지지 않게 한다."""
+        if result.get("__interrupt__"):
+            return None   # 승인 대기 중: 초안은 연쇄 분석 뒤에만 나온다
+        called = any(c.get("name") == "task" and c.get("args", {}).get("subagent_type") == ANALYST_NAME
+                     for m in result.get("messages", []) for c in (getattr(m, "tool_calls", None) or []))
+        if called:
+            return None
+        return next((o for o in self.session.outcomes
+                     if o.item == "출석" and o.action == ALERT and not o.details.get("cascade")
+                     and o.reason_code in ("ledger_changed", "reconfirm_required")), None)
+
+    def _cascade_nudge(self, ev: dict, o: Outcome) -> str:
+        child = self.store.child(o.child_id) if o.child_id else None
+        return ("출석이 바뀌었는데 연쇄 분석을 하지 않고 끝냈다. 순서 4단계부터 이어서 하라: "
+                "task 도구로 correction-analyst를 부르고, 권고대로 5~7단계를 진행한다.\n" + json.dumps({
+                    "event_id": ev["id"], "child": child["name"] if child else o.child_id, "date": o.date,
+                    "new": o.details.get("content")}, ensure_ascii=False))
 
     def resume(self, ev: dict, thread: str) -> list[Outcome]:
         """선생님 결정 이벤트로 승인 대기 중인 실행을 이어 간다. 한 번의 interrupt에 초안이 여럿이면 모두 결정된 뒤 재개."""
@@ -404,3 +435,13 @@ class AgentRunner:
                     self.store.set_draft(i, thread_id=thread)
             self.pending[thread] = ids
         return list(self.session.outcomes)
+
+
+def live_runner(store: Store, cassette: str | None = None, preset: str | None = None) -> AgentRunner:
+    """Claude로 도는 에이전트. 역할별 모델은 models.py (메인·해석 = 빠른 모델, 정정 분석가 = Opus)."""
+    from . import models
+    from .drafts import llm_writer
+    interp = MessageInterpreter.from_file(cassette, llm=MessageInterpreter.structured_llm(
+        models.build("interpret", preset)))
+    return AgentRunner(store, main_model=models.build("main", preset), analyst_model=models.build("analyst", preset),
+                       interpreter=interp, writer=llm_writer(models.build("writer", preset)))

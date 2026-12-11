@@ -62,8 +62,9 @@ def _run(messages: list[BaseMessage]) -> tuple[HumanMessage, list[ToolMessage]]:
     return messages[idx], [m for m in messages[idx:] if isinstance(m, ToolMessage)]
 
 
-def _calls(*calls: tuple[str, dict], tag: str) -> AIMessage:
-    return AIMessage("", tool_calls=[{"name": n, "args": a, "id": f"{tag}-{i}"} for i, (n, a) in enumerate(calls)])
+def _calls(*calls: tuple[str, dict], tag: str, say: str = "") -> AIMessage:
+    """도구 호출. say는 실제 Claude가 도구 사이에 남기는 한두 마디를 흉내 낸 것 (웹 화면의 '생각' 칸에 보인다)."""
+    return AIMessage(say, tool_calls=[{"name": n, "args": a, "id": f"{tag}-{i}"} for i, (n, a) in enumerate(calls)])
 
 
 def _by_name(tms: list[ToolMessage], name: str) -> list[Any]:
@@ -83,11 +84,12 @@ def main_policy(messages: list[BaseMessage]) -> AIMessage:
             {"content": "장부 반영 (update_ledger) · 바뀌지 않으면 침묵", "status": "pending"},
             {"content": "출석 변경·번복이면 correction-analyst에 연쇄 분석", "status": "pending"},
             {"content": "필요한 초안 → 선생님 승인 요청 (send_message)", "status": "pending"},
-        ]}), tag=tag)
+        ]}), tag=tag, say="관계자 메시지가 왔어요. 이 메시지 때문에 장부가 바뀌는지부터 봅니다.")
 
     interp = _by_name(tms, "interpret_message")
     if not interp:
-        return _calls(("interpret_message", {"event_id": ev_id}), tag=tag)
+        return _calls(("interpret_message", {"event_id": ev_id}), tag=tag,
+                      say="원문에서 아이, 항목, 바뀐 내용을 뽑고 근거 문장을 그대로 옮겨 둡니다.")
     interp = interp[0]
     if interp.get("result") != "ok" or not interp.get("changes"):
         return AIMessage("해석 결과 장부에 반영할 내용이 없어 침묵합니다." if interp.get("result") == "ok"
@@ -100,7 +102,8 @@ def main_policy(messages: list[BaseMessage]) -> AIMessage:
         return _calls(*[("update_ledger", {
             "child": c["child"], "date": c["date"], "item": c["item"], "content": c["content"],
             "status": c.get("status", "예정"), "evidence_event_id": ev_id, "evidence_quote": c.get("quote", ""),
-            "key": c.get("key", "default"), "deadline": c.get("deadline")}) for c in changes], tag=tag)
+            "key": c.get("key", "default"), "deadline": c.get("deadline")}) for c in changes], tag=tag,
+            say="해석한 내용을 장부에 써 봅니다. 이미 같은 내용이면 바뀐 게 없으니 침묵합니다.")
 
     changed = [u for u in primary if u.get("result") in ("created", "updated", "reconfirm_required")]
     needs_analysis = [u for u in changed if u["row"]["item"] == "출석"
@@ -110,7 +113,9 @@ def main_policy(messages: list[BaseMessage]) -> AIMessage:
         u = needs_analysis[0]
         desc = json.dumps({"event_id": ev_id, "child": u["row"]["child_id"], "date": u["row"]["date"],
                            "new": u["row"]["content"]}, ensure_ascii=False)
-        return _calls(("task", {"description": desc, "subagent_type": "correction-analyst"}), tag=tag)
+        return _calls(("task", {"description": desc, "subagent_type": "correction-analyst"}), tag=tag,
+                      say="출석이 바뀌었어요. 같은 날 대체식·투약에 연쇄가 생길 수 있으니 직접 정하지 않고 "
+                          "정정 분석가에게 이전 결정을 다시 보게 합니다.")
 
     recs = [r for r in (tasks[0].get("recommendations", []) if tasks else []) if r["action"] != "keep"]
     cascade = [u for u in updates if u.get("cascade")]
@@ -123,7 +128,7 @@ def main_policy(messages: list[BaseMessage]) -> AIMessage:
                 "child": tasks[0]["child"], "date": tasks[0]["date"], "item": r["item"], "content": content,
                 "status": status, "evidence_event_id": ev_id, "evidence_quote": r["evidence_quote"],
                 "key": r.get("key", "default"), "why": r["reason"], "cascade": True}))
-        return _calls(*out, tag=tag)
+        return _calls(*out, tag=tag, say="분석가 권고대로 반영합니다. 이미 상대에게 보낸 일은 조용히 바꾸지 않습니다.")
 
     # 초안이 필요한 것: 연쇄 결과 + 가드가 보류시킨 것
     wanted = []
@@ -147,7 +152,8 @@ def main_policy(messages: list[BaseMessage]) -> AIMessage:
                            "facts": u["row"]["content"].split(": ", 1)[-1].split(" (원재료")[0]})
     drafts = _by_name(tms, "draft_message")
     if wanted and not drafts:
-        return _calls(*[("draft_message", w) for w in wanted], tag=tag)
+        return _calls(*[("draft_message", w) for w in wanted], tag=tag,
+                      say="상대에게 알려야 할 일이 있어 초안을 씁니다. 원문에 있는 사실만 씁니다.")
 
     made = [d["draft"]["id"] for d in drafts if d.get("result") == "drafted"]
     sent_calls = [c for m in messages if isinstance(m, AIMessage)
@@ -155,7 +161,8 @@ def main_policy(messages: list[BaseMessage]) -> AIMessage:
     asked = {int(c["args"]["draft_id"]) for c in sent_calls}
     for did in made:
         if did not in asked:   # 하나씩 승인 요청
-            return _calls(("send_message", {"draft_id": did}), tag=tag)
+            return _calls(("send_message", {"draft_id": did}), tag=tag,
+                          say="보내기 전에 선생님 승인을 받습니다.")
 
     return AIMessage(_summary(primary, cascade, drafts, tms))
 
@@ -185,7 +192,8 @@ def analyst_policy(messages: list[BaseMessage]) -> AIMessage:
     if not _by_name(tms, "read_ledger"):
         return _calls(("read_ledger", {"child": task["child"], "date": task["date"]}),
                       ("search_decisions", {"child": task["child"]}),
-                      ("read_message", {"event_id": task["event_id"]}), tag=tag)
+                      ("read_message", {"event_id": task["event_id"]}), tag=tag,
+                      say="새 메시지 기준으로 다시 봅니다. 그날 장부, 이전 결정, 이미 보낸 기록부터 찾습니다.")
     rows = _by_name(tms, "read_ledger")[0]
     found = _by_name(tms, "search_decisions")[0]
     att = next((r for r in rows if r["item"] == "출석"), None)
