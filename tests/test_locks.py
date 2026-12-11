@@ -56,7 +56,8 @@ def test_every_silence_kind_is_kept(full_replay):
             kinds.setdefault(o.reason_code, []).append(o.event_id)
     assert kinds == {
         "sender_not_contact": ["e02", "e04", "e18", "e24", "e34", "e38"],
-        "ledger_unchanged": ["e07", "e21"],
+        "ledger_unchanged": ["e21"],
+        "already_absent": ["e07"],          # 이미 결석인 아이의 결석 연락 → 코드가 거름 (LLM 안 부름)
         "duplicate_message": ["e08"],
         "no_ledger_content": ["e09", "e35"],
         "refused_before": ["e35a"],

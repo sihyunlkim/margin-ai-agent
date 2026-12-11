@@ -280,6 +280,7 @@ function pathHTML(l) {
     p.push(["", "관계자 ✓"]);
     if (codes.has("duplicate_message")) p.push(["stop", "이미 받은 내용 → 멈춤"]);
     else if (l.outcomes.some((o) => o.action === "baseline")) p.push(["stop", "연결 전 이력 → 기준선"]);
+    else if (codes.has("already_absent")) { p.push(["", "중복 아님 ✓"]); p.push(["stop", "이미 결석 → Claude 안 부르고 침묵"]); }
     else {
       p.push(["", "중복 아님 ✓"]);
       const nTools = toolSteps(l.steps).length;

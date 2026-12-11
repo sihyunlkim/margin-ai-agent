@@ -10,7 +10,7 @@ LangChain KR Deep Agents 해커톤 제출작. **모든 데이터는 합성 데�
 ## 구성 (2단계: Deep Agent · 3단계: 동작 고정 + LangSmith)
 
 ```
-이벤트 ─▶ 코드 필터 (관계자? 중복? 연결 전 기준 이력?) ─▶ 침묵 + 이유 기록
+이벤트 ─▶ 코드 필터 (관계자? 중복? 연결 전 기준 이력? 이미 결석인 아이의 결석 연락?) ─▶ 침묵 + 이유 기록 (LLM 안 부름)
                 │ 통과한 관계자 메시지
                 ▼
         메인 에이전트 (create_deep_agent, Claude Sonnet 5.5)
@@ -82,7 +82,7 @@ export LANGSMITH_TRACING=true LANGSMITH_API_KEY=... LANGSMITH_PROJECT=margin   #
 python replay.py --agent live
 python replay.py --agent live --inject "010-0000-1104: 오늘 도윤이 할머니가 데리러 가요" --at 2026-12-14T10:30
 
-python -m pytest                 # 93개, API 키 없이 돈다. live 3개는 키가 있을 때만
+python -m pytest                 # 102개, API 키 없이 돈다. live 3개는 키가 있을 때만
 python -m pytest -m live         # 실제 Claude 테스트만 (MARGIN_MODELS=opus 로 전부 Opus 배치도)
 python bench.py                  # live 지연 측정 + 오프라인 기준과 결정 비교 (도윤 장면까지)
 python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비교)
@@ -108,11 +108,15 @@ python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비�
 | `draft_message` 문장 다듬기 | `claude-haiku-5-5` · low | 같음 | 사실만. 투약보고서는 LLM 없이 고정 양식 |
 
 바꾸는 법: `--models fast|opus` (replay.py, web.py, bench.py) 또는 `MARGIN_MODELS`. 역할별로는 `MARGIN_MAIN_MODEL`, `MARGIN_ANALYST_EFFORT` 같은 환경 변수.
-생각 요약을 끄려면 `MARGIN_SHOW_THINKING=0`. 이 모델들은 `temperature`를 받지 않으므로 재현성은 녹화본(카세트)과 오프라인 정책 모델로 확보한다.
+생각 요약을 끄려면 `MARGIN_SHOW_THINKING=0`.
+정정 분석가 effort는 `high`가 기본이다. `python bench.py --analyst-effort medium`에서 "회귀 없음"이 나오면 `MARGIN_ANALYST_EFFORT=medium`으로 바꿀 수 있다. 이 모델들은 `temperature`를 받지 않으므로 재현성은 녹화본(카세트)과 오프라인 정책 모델로 확보한다.
 
 **빠른 모델이 절차를 건너뛰어도 연쇄는 빠지지 않는다.** 출석 줄이 실제로 바뀌었는데 메인 에이전트가 정정 분석가를 부르지 않고 끝내면,
 코드가 같은 실행에 "4단계부터 이어서 하라"를 한 번 더 넣는다 (`AgentRunner._missed_cascade`, 테스트 `test_missed_correction_analyst_is_called_by_code`).
 '하지 않는 일'은 원래부터 모델과 무관하게 코드 가드가 지킨다.
+
+**코드로 먼저 거르기.** 이미 장부에 '결석'인 아이에 대해 같은 보호자가 다시 보낸 결석 연락(다른 채널 포함)은 에이전트를 깨우지 않고
+`already_absent` 침묵으로 끝낸다 (`rules.known_absence`). 번복·시각·다른 날·다른 아이·다른 일 단어가 하나라도 있으면 거르지 않고 원래대로 에이전트가 본다.
 
 **프롬프트 캐싱.** `create_deep_agent`가 메인과 정정 분석가에 `AnthropicPromptCachingMiddleware`를 붙여 도구 정의·시스템 프롬프트·대화 앞부분을 캐시한다
 (이벤트가 바뀌어도 도구+시스템 프롬프트는 캐시에서 읽음). 해석기는 고정 지시문에 `cache_control`을 건다. 요청 모양은 `tests/test_speed.py`가 고정한다.
@@ -127,7 +131,7 @@ python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비�
 08:10 [알림] ↳ 이미 '확인됨' 상태인 일이 바뀜 → 조용히 바꾸지 않고 보류, 상대 확인 요청: 도윤 12-14 대체식
 08:10 [알림] ↳ 연쇄 반영: 도윤 12-14 투약 (예정) → (취소됨) · 결석 → 투약 취소 (아직 보내지 않은 일)
 08:10 [알림] 승인 대기: 조리실에게 보낼 조리실 취소 초안 — …
-08:15 [침묵] 장부 변화 없음: 도윤 12-14 출석 이미 '결석'          ← 키즈노트로 온 같은 소식
+08:15 [침묵] 이미 결석으로 적힌 아이의 결석 연락: 도윤 12-14 출석은 08:10부터 '결석' → … Claude를 부르지 않고 침묵   ← 키즈노트로 온 같은 소식
 08:16 [침묵] 중복: 08:10 kakao 메시지와 같은 내용
 08:20 [기록] 선생님 승인 → 전송: 조리실 ← 대체식 취소 요청
 09:30 ▸ e10 "늦게라도 갈게요. 11시쯤 도착할 것 같아요."

@@ -54,7 +54,7 @@ def test_key_scenarios(full_replay):
                         ("alert", "reconfirm_required"),             # ↳ 조리실에 확정된 대체식 → 조용히 취소하지 않음
                         ("alert", "cascade_change"),                 # ↳ 아직 안 보낸 투약 → 취소
                         ("alert", "awaiting_approval")]              # 조리실 취소 초안 → 승인 대기
-    assert m["e07"] == [("silence", "ledger_unchanged")]             # 키즈노트로 같은 결석
+    assert m["e07"] == [("silence", "already_absent")]               # 키즈노트로 같은 결석 → 코드가 거름 (LLM 안 부름)
     assert m["e08"] == [("silence", "duplicate_message")]            # 같은 메시지 재전송
     assert m["e08a"] == [("record", "teacher_approved"), ("record", "sent")]
     assert m["e10"] == [("alert", "ledger_changed"),                 # 결석 번복 "늦게라도 갈게요"

@@ -194,3 +194,54 @@ def test_bench_checks_pass_on_offline_reference():
     assert all(ok for _, ok in bench.doyun_checks(store))
     _, again = bench.run("offline", events)
     assert [bench.decisions(o) for _, o, _, _ in rows] == [bench.decisions(o) for _, o, _, _ in again]
+
+
+# ---------------------------------------------------------------------- 코드로 먼저 거르기: 이미 결석인 아이의 결석 연락
+def _no_llm():
+    def boom(messages):
+        raise AssertionError("LLM이 불리면 안 됨")
+    return PolicyChatModel(policy=boom)
+
+
+def _absent_pipe(store, extra=None):
+    """도윤 결석을 오프라인 정책으로 반영한 뒤, 메인 모델을 '불리면 실패'로 바꾼 파이프라인."""
+    pipe = _runner(store, offline_models()[0], offline_models()[1], {"a": [ABSENT], **(extra or {})})
+    pipe.process(msg("a", "08:10", MOM_DOYUN, "선생님, 도윤이가 밤새 열이 나서 오늘 하루 쉴게요."))
+    return pipe
+
+
+@pytest.mark.parametrize("text", ["도윤이 오늘 결석합니다. 감기 기운이 있어서요.", "오늘은 쉴게요~", "도윤이 오늘 못 가요 ㅠㅠ"])
+def test_repeat_absence_is_silenced_in_code_without_llm(store, text):
+    pipe = _absent_pipe(store)
+    pipe.agent.graph = None   # 에이전트가 깨어나면 AttributeError
+    outs = pipe.process(msg("z", "08:15", MOM_DOYUN, text))
+    assert [(o.action, o.reason_code) for o in outs] == [("silence", "already_absent")]
+    o = outs[0]
+    assert o.item == "출석" and o.details["llm_skipped"]
+    assert "08:10" in o.reason and "Claude를 부르지 않고 침묵" in o.reason      # 선생님이 읽는 이유: 언제 이미 결석이 됐는지
+
+
+@pytest.mark.parametrize("text", [
+    "결석한다고 했는데 열이 내려서 늦게라도 갈게요.",     # 번복
+    "내일도 쉴게요.",                                    # 다른 날
+    "오늘 결석이고 약은 안 챙겨도 돼요",                   # 다른 일
+    "도윤이랑 서아 둘 다 오늘 결석해요",                  # 다른 아이
+    "오늘 쉬는 거 맞죠?",                                 # 질문
+])
+def test_anything_beyond_plain_repeat_still_goes_to_agent(store, text):
+    called = []
+    pipe = _absent_pipe(store)
+    orig = pipe.agent.handle
+    pipe.agent.handle = lambda ev, c: called.append(ev["id"]) or orig(ev, c)
+    pipe.process(msg("z", "08:20", MOM_DOYUN, text))
+    assert called == ["z"]
+
+
+def test_first_absence_and_other_guardian_child_are_not_filtered(store):
+    from margin import rules
+    contact = store.find_contact(MOM_DOYUN)
+    assert rules.known_absence(store, contact, "오늘 하루 쉴게요", D1) is None       # 아직 결석이 아님 → 에이전트
+    _absent_pipe(store)
+    assert rules.known_absence(store, contact, "오늘 하루 쉴게요", D1)               # 이제 결석
+    assert rules.known_absence(store, contact, "오늘 하루 쉴게요", "2026-12-15") is None   # 다른 날
+    assert rules.known_absence(store, None, "오늘 하루 쉴게요", D1) is None          # 관계자 아님

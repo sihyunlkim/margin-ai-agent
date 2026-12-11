@@ -5,6 +5,7 @@
     python bench.py                       # 기본 fast 배치 (메인·해석 Sonnet 5.5, 정정 분석가 Opus 5.5), 도윤 장면(e10b)까지
     python bench.py --models opus         # 이전 방식 (전부 Opus 5.5) 과 비교
     python bench.py --models fast --until e36a   # 더 긴 구간 ('하지 않는 일' 장면 포함)
+    python bench.py --analyst-effort medium      # 정정 분석가만 medium으로 (회귀 없음이 나와야 기본값을 바꿀 수 있다)
 
 출력
   이벤트별: 걸린 시간, 모델 호출 수, 입력 토큰 중 캐시에서 읽은 비율, 결정 코드가 오프라인 기준과 같은지
@@ -95,9 +96,13 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="live 지연 측정 + 회귀 검사")
     p.add_argument("--models", choices=["fast", "opus"], default=None, help="모델 배치 (기본: MARGIN_MODELS 또는 fast)")
     p.add_argument("--until", default="e10b", help="이 이벤트까지 (기본 e10b: 도윤 결석 번복 장면)")
+    p.add_argument("--analyst-effort", choices=["low", "medium", "high", "xhigh", "max"],
+                   help="정정 분석가 effort만 바꿔 재 본다 (기본 high). 예: --analyst-effort medium")
     a = p.parse_args(argv)
     if a.models:
         os.environ["MARGIN_MODELS"] = a.models
+    if a.analyst_effort:
+        os.environ["MARGIN_ANALYST_EFFORT"] = a.analyst_effort
     from margin import models
     if not models.has_api_key():
         sys.exit("ANTHROPIC_API_KEY 환경 변수가 필요합니다.")
@@ -117,6 +122,9 @@ def main(argv=None):
 
     def echo(row):
         ev, outs, dt, u = row
+        if any(o.reason_code == "already_absent" for o in outs):
+            print(f"{ev['id']:<6} {dt:5.1f}s  {0:>3} {'-':>9}  코드가 거름: 이미 결석인 아이의 결석 연락 (Claude 안 부름)")
+            return
         if not u or not u[0]:
             return   # 에이전트가 깨어나지 않은 이벤트 (코드 필터·선생님 결정 등)
         times.append(dt)

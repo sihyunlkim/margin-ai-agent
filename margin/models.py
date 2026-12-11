@@ -33,6 +33,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 OPUS, SONNET, HAIKU = "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"
 
 PRESETS: dict[str, dict[str, tuple[str, str]]] = {
+    # 정정 분석가 effort는 high 유지. medium은 bench.py --analyst-effort medium 에서 '회귀 없음'이 확인되면 바꾼다
+    # (그 전에는 MARGIN_ANALYST_EFFORT=medium 으로 시험만).
     "fast": {"main": (SONNET, "medium"), "interpret": (SONNET, "medium"),
              "analyst": (OPUS, "high"), "writer": (HAIKU, "low")},
     "opus": {"main": (OPUS, "high"), "interpret": (OPUS, "high"),
