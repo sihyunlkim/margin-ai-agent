@@ -142,8 +142,9 @@ def test_baseline_keeps_today_med_request(make_pipe, store):
     pipe = make_pipe(connected_at=None)
     pipe.process(form("f", "19:00", date=D1) | {"ts": ts("2026-12-13", "19:00")})   # 어제 들어온 오늘자 의뢰서
     outs = pipe.process({"id": "c", "ts": ts(D1, "07:30"), "type": "connect"})
-    assert ("alert", "baseline_due_today") in actions(outs)
-    assert any(o.item == "투약" for o in outs)
+    assert actions(outs) == [("alert", "baseline_due_today")]          # 아침 요약 하나
+    assert [i["item"] for i in outs[0].details["items"]] == ["투약"]
+    assert "해열시럽" in outs[0].reason
 
 
 def test_no_overdue_alerts_before_connect(make_pipe):

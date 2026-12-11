@@ -19,6 +19,8 @@ from typing import Protocol
 from . import rules
 from .drafts import Drafter, NotApproved, Outbox
 from .guards import guard_change
+from .plain import teacher_text
+from . import tracing
 from .store import CLASS_CHILD, EvidenceError, Store
 
 ALERT, SILENCE, BASELINE, RECORD, PENDING = "alert", "silence", "baseline", "record", "pending"
@@ -137,6 +139,7 @@ class Pipeline:
         self.agent = agent   # margin.agent.AgentRunner (선택)
         self.drafter = drafter or getattr(agent, "drafter", None) or Drafter(store)
         self.outbox = outbox or getattr(agent, "outbox", None) or Outbox(store)
+        self.trace_session = tracing.new_session_id()   # LangSmith에서 한 번의 실행(리플레이)을 한 thread로 묶음
 
     @property
     def connected(self) -> bool:
@@ -144,6 +147,18 @@ class Pipeline:
 
     # ------------------------------------------------------------------ 진입점
     def process(self, ev: dict) -> list[Outcome]:
+        """이벤트 하나 처리. LangSmith가 켜져 있으면 이벤트마다 추적 하나 (코드 필터 침묵 포함)."""
+        if not tracing.enabled():
+            return self._process(ev)
+        contact = self.store.find_contact(ev.get("sender"))
+        return self._process_traced(ev, langsmith_extra=tracing.event_extra(
+            ev, self.trace_session, contact["name"] if contact else ev.get("sender")))
+
+    @tracing.traced_event
+    def _process_traced(self, ev: dict) -> list[Outcome]:
+        return self._process(ev)
+
+    def _process(self, ev: dict) -> list[Outcome]:
         ts = ev["ts"]
         text = self._event_text(ev)
         contact = self.store.find_contact(ev.get("sender"))
@@ -171,8 +186,16 @@ class Pipeline:
             else:
                 outs = [Outcome(ev["id"], ts, SILENCE, "no_effect", "장부에 영향 없음")]
         for o in outs:
+            self._plain(o)
             self.store.log_decision(**asdict(o))
         return outs
+
+    def _plain(self, o: Outcome) -> None:
+        """선생님에게 보이는 이유에서 내부 id를 뺀다. 원문은 details.trace_reason에 남긴다 (추적·로그용)."""
+        plain = teacher_text(o.reason, self.store)
+        if plain != o.reason:
+            o.details = {**(o.details or {}), "trace_reason": o.reason}
+            o.reason = plain
 
     # ------------------------------------------------------------------ 처리기
     def _event_text(self, ev: dict) -> str:
@@ -181,22 +204,20 @@ class Pipeline:
         return ev.get("text") or ""
 
     def _on_connect(self, ev: dict, *_):
-        """첫 연결. 그 전 이력은 기준선(알림 없음). 단 오늘 할 일은 묻히지 않게 올린다."""
+        """첫 연결. 그 전 이력은 기준선(알림 없음). 단 오늘 할 일은 묻히지 않게 아침 요약 알림 하나로 올린다."""
         ts = ev["ts"]
         self.store.set_state("connected_at", ts)
-        outs = []
-        for row in self.store.read_ledger(date=_kdate(ts)):
-            if row["status"] in ("완료", "취소됨", "거절됨"):
-                continue
-            outs.append(Outcome(ev["id"], ts, ALERT, "baseline_due_today",
-                                f"연결 전 이력 중 오늘 할 일: {self._label(row)}",
-                                row["child_id"], row["date"], row["item"], row["id"],
-                                {"content": row["content"], "status": row["status"],
-                                 "evidence_event_id": row["evidence_event_id"],
-                                 "evidence_quote": row["evidence_quote"]}))
-        if not outs:
-            outs.append(Outcome(ev["id"], ts, SILENCE, "baseline_nothing_today", "첫 연결: 기준 이력에 오늘 할 일 없음"))
-        return outs
+        rows = [r for r in self.store.read_ledger(date=_kdate(ts)) if r["status"] not in ("완료", "취소됨", "거절됨")]
+        rows.sort(key=lambda r: (r["deadline"] or "~", r["child_id"], r["item"]))   # 시각 있는 일 먼저
+        if not rows:
+            return [Outcome(ev["id"], ts, SILENCE, "baseline_nothing_today", "첫 연결: 기준 이력에 오늘 할 일 없음")]
+        lines = [f"{self._label(r)} {r['content']}" for r in rows]
+        items = [{"ledger_id": r["id"], "child_id": r["child_id"], "item": r["item"], "content": r["content"],
+                  "status": r["status"], "deadline": r["deadline"], "evidence_event_id": r["evidence_event_id"],
+                  "evidence_quote": r["evidence_quote"]} for r in rows]
+        return [Outcome(ev["id"], ts, ALERT, "baseline_due_today",
+                        f"아침 요약 · 연결 전 이력 중 오늘 할 일 {len(rows)}건: " + " / ".join(lines),
+                        date=_kdate(ts), details={"items": items})]
 
     def _on_incoming(self, ev: dict, contact: dict | None, fp: str):
         ts, text = ev["ts"], self._event_text(ev)

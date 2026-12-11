@@ -7,7 +7,7 @@
 
 LangChain KR Deep Agents 해커톤 제출작. **모든 데이터는 합성 데이터, 가명이다.**
 
-## 구성 (2단계: Deep Agent)
+## 구성 (2단계: Deep Agent · 3단계: 동작 고정 + LangSmith)
 
 ```
 이벤트 ─▶ 코드 필터 (관계자? 중복? 연결 전 기준 이력?) ─▶ 침묵 + 이유 기록
@@ -50,12 +50,13 @@ python replay.py --agent none    # 에이전트 없이 1단계 코드 경로만 
 python replay.py --db margin.db  # 장부를 파일로 남겨 sqlite3로 열어보기
 
 # Claude로 실제 실행 (메인·정정 분석가·해석 = claude-opus-5-5, 문장 다듬기 = claude-haiku-5-5)
+# ANTHROPIC_API_KEY 환경 변수가 꼭 필요하다. `ant auth login` 로그인은 langchain-anthropic이 읽지 않는다.
 export ANTHROPIC_API_KEY=...
 export LANGSMITH_TRACING=true LANGSMITH_API_KEY=... LANGSMITH_PROJECT=margin   # 추적 (선택)
 python replay.py --agent live
 python replay.py --agent live --inject "010-0000-1104: 오늘 도윤이 할머니가 데리러 가요" --at 2026-12-14T10:30
 
-python -m pytest                 # 52개, API 키 없이 돈다. live 3개는 키가 있을 때만
+python -m pytest                 # 66개, API 키 없이 돈다. live 3개는 키가 있을 때만
 python -m pytest -m live         # 실제 Claude 테스트만
 ```
 
@@ -79,19 +80,20 @@ python -m pytest -m live         # 실제 Claude 테스트만
 ### 리플레이에서 보이는 연쇄 (12/14 도윤)
 
 ```
+07:30 [알림] 아침 요약 · 연결 전 이력 중 오늘 할 일 4건: 서아 12-14 투약 … / 도윤 12-14 투약 … / 도윤 12-14 대체식 … / 하연 12-14 대체식 …
 08:10 ▸ e06 "오늘 하루 쉴게요"
 08:10 [알림] 장부 변경: 도윤 12-14 출석 → 결석
 08:10 [알림] ↳ 이미 '확인됨' 상태인 일이 바뀜 → 조용히 바꾸지 않고 보류, 상대 확인 요청: 도윤 12-14 대체식
 08:10 [알림] ↳ 연쇄 반영: 도윤 12-14 투약 (예정) → (취소됨) · 결석 → 투약 취소 (아직 보내지 않은 일)
-08:10 [알림] 승인 대기: 조리실에게 보낼 조리실_취소 초안 — …
+08:10 [알림] 승인 대기: 조리실에게 보낼 조리실 취소 초안 — …
 08:15 [침묵] 장부 변화 없음: 도윤 12-14 출석 이미 '결석'          ← 키즈노트로 온 같은 소식
-08:16 [침묵] 중복: 08:10 kakao 메시지(e06)와 같은 내용
+08:16 [침묵] 중복: 08:10 kakao 메시지와 같은 내용
 08:20 [기록] 선생님 승인 → 전송: 조리실 ← 대체식 취소 요청
 09:30 ▸ e10 "늦게라도 갈게요. 11시쯤 도착할 것 같아요."
 09:30 [알림] 장부 변경: 도윤 12-14 출석 → 지각 (11시쯤 도착)
 09:30 [알림] ↳ 연쇄 반영: 대체식 (취소됨) → (보류) · 취소를 이미 조리실에 보냄 → 조용히 되살리지 않고 재준비 확인
 09:30 [알림] ↳ 연쇄 반영: 투약 (취소됨) → (예정) · 취소를 아직 보내지 않음 → 되살림 (투약 13:00, 도착 11시 → 시간 맞음)
-09:30 [알림] 승인 대기: 조리실에게 보낼 조리실_재준비 초안 — …
+09:30 [알림] 승인 대기: 조리실에게 보낼 조리실 재준비 초안 — …
 09:35 [기록] 선생님 승인 → 전송: 조리실 ← 재준비 가능 여부 확인
 09:50 [알림] 장부 변경: 도윤 12-14 대체식 (조리실이 다시 확정)
 ```
@@ -104,16 +106,55 @@ python -m pytest -m live         # 실제 Claude 테스트만
 | --- | --- | --- |
 | 선생님 승인 없이 보내지 않는다 | `send_message`는 `interrupt_on`에 걸려 있고, `Outbox.send`도 승인 기록이 없으면 `NotApproved` | `test_no_send_without_approval`, `test_agent_pauses_for_approval_and_reject_means_not_sent`, `test_nothing_sent_without_teacher_approval` |
 | 알레르기를 추측하지 않는다 | 해석이 `불확실`인 음식은 "알레르기 확인하지 못했습니다" + `보류` (에이전트가 `확인됨`으로 써도) | `test_unknown_food_is_held_not_guessed`, `test_llm_cannot_skip_allergy_guard_by_writing_confirmed` |
-| 거절한 건을 다시 묻지 않는다 | 같은 받는 사람·종류·아이·날짜·장부 줄의 거절 기록이 있으면 초안을 만들지 않음 | `test_no_reask_after_refusal` (리플레이 e35a) |
+| 거절한 건을 다시 묻지 않는다 | 같은 종류·같은 장부 줄의 거절 기록이 있으면 초안을 만들지 않음. 가드가 보류시킨 일(의뢰서 요청·원재료 확인)은 `update_ledger`가 직접 거절 기록을 확인해 침묵을 남긴다 (LLM이 초안을 부르든 말든) | `test_no_reask_after_refusal`, `test_refused_request_silence_does_not_depend_on_llm` (리플레이 e35a) |
 | 서명된 의뢰서 없이 투약을 확정하지 않는다 | 그 아이·날짜의 서명된 투약의뢰서가 없으면 투약 줄은 `보류` | `test_med_not_confirmed_without_signed_form` |
 | 이미 보낸 취소를 조용히 되살리지 않는다 | 취소 스냅샷이 있는 줄을 되살리면 `reconfirm_required` → `보류` | `test_sent_cancellation_is_not_silently_revived` |
 | 투약보고서에 LLM을 쓰지 않는다 | 고정 양식, 의뢰서 원문에서 옮김 | `test_med_report_is_fixed_template_without_llm` |
 
 ## 추적 (LangSmith)
 
-`LANGSMITH_TRACING=true`와 `LANGSMITH_API_KEY`를 켜면 이벤트마다 `margin:<type>:<event_id>` 실행이 남는다.
-메타데이터에 event_id, 발신자, 시각이 붙고, 정정 분석은 `correction-analyst` 이름의 구간으로 따로 보인다.
-승인 대기 후 재개는 같은 thread(원래 이벤트 id)로 이어진다. 코드 필터에서 끝난 침묵(관계자 아님, 중복)은 LLM을 부르지 않으므로 SQLite `decisions` 테이블에 이유와 함께 남는다.
+코드 수정 없이 환경 변수로 켠다. 키가 없으면 아무것도 보내지 않는다 (오프라인 테스트·리플레이 그대로).
+
+```bash
+export LANGSMITH_TRACING=true
+export LANGSMITH_API_KEY=lsv2_...        # smith.langchain.com → Settings → API Keys
+export LANGSMITH_PROJECT=margin          # 선택 (기본 default)
+export ANTHROPIC_API_KEY=...
+python replay.py --agent live            # 첫 줄에 "LangSmith 추적 켜짐 · 프로젝트: margin"
+```
+
+| LangSmith에서 보이는 것 | 내용 |
+| --- | --- |
+| `margin:<type>:<event_id>` | 이벤트 하나 = 추적 하나. **코드 필터에서 끝난 침묵(관계자 아님, 중복)도 남는다.** 출력 `decisions`에 알림·침묵·기록, 선생님용 이유, 원문 이유(`trace_reason`) |
+| └ `margin-agent:<event_id>` | Deep Agent 실행. 메인 에이전트 → 도구(`interpret_message`, `update_ledger`, `draft_message`, `send_message`) |
+| └└ `correction-analyst` | 정정 분석 서브에이전트 구간 (09:30 도윤 번복 장면) |
+| metadata | `event_id`, `event_type`, `ts`, `channel`, `sender`, `thread_id` |
+
+한 번의 리플레이는 같은 `thread_id`로 묶여 Threads 화면에서 사흘 흐름으로 이어 볼 수 있다.
+승인 대기 후 재개(선생님 결정 이벤트)는 그 결정 이벤트의 추적 아래에 붙는다. CLI가 끝날 때 남은 추적을 flush한다.
+추적이 켜져 있어도 판단 결과는 SQLite `decisions` 테이블에도 그대로 남는다. 구현: `margin/tracing.py`, 테스트: `test_langsmith_traces_each_event_including_code_silences`.
+
+## 선생님 화면에는 쉬운 한국어만
+
+LLM이 쓴 이유에는 `sent_snapshots id 1, ledger_id 4`, `근거: e10` 같은 내부 이름이 섞여 나올 수 있다.
+`margin/plain.py`가 선생님에게 보이는 이유와 보낼 초안에서 이를 빼고, 이벤트 id는 "12/14 09:30 메시지"처럼 시각으로 바꾼다.
+원문 이유는 `details.trace_reason`(LangSmith·SQLite)에만 남는다. 정정 분석가 프롬프트에도 같은 규칙을 적었다.
+
+## 동작 고정 (3단계 테스트)
+
+`tests/test_locks.py` — 모두 오프라인, API 키 불필요.
+
+| 고정한 것 | 테스트 |
+| --- | --- |
+| 리플레이 전체 결정 (이벤트별 알림·침묵·기록, 이유 코드) | `test_replay_matches_golden` (`tests/golden/replay_decisions.json`), `test_replay_counts` (알림 31, 침묵 19, 기록 18, 기준선 4) |
+| 침묵 종류별 이벤트 (관계자 아님, 장부 변화 없음, 중복, 인사, 다시 묻지 않음, 시각 경과) | `test_every_silence_kind_is_kept` |
+| 기준선: 연결 전 알림 없음, 연결 시 아침 요약 **한 건** | `test_baseline_history_never_alerts`, `test_morning_summary_is_one_alert` |
+| 연쇄: 결석 번복 → 대체식 재준비 확인 + 투약 되살림 | `test_reversal_cascade_is_locked` |
+| 거절한 건 다시 묻지 않음: **LLM이 draft_message를 부르지 않아도** 코드가 침묵을 남김 | `test_refused_request_silence_does_not_depend_on_llm[drafts / skips-drafts]` |
+| 받는 사람 표기가 달라도(엄마/어머님) 같은 건이면 다시 안 물음 | `test_refusal_matches_same_case_even_if_recipient_is_worded_differently` |
+| 선생님 화면·초안에 내부 id 없음 | `test_no_internal_ids_reach_the_teacher`, `test_leaky_llm_reason_is_cleaned_but_kept_for_traces` |
+
+의도한 변경으로 결정 목록이 바뀌면 `MARGIN_UPDATE_GOLDEN=1 python -m pytest tests/test_locks.py`로 다시 만들고 diff를 확인한다.
 
 ## 장부
 
@@ -146,7 +187,7 @@ python -m pytest -m live         # 실제 Claude 테스트만
 | 같은 날 같은 관계자가 같은 내용 재전송 (채널 무관) | 침묵 (`duplicate_message`) | `test_exact_resend_is_silent_duplicate` |
 | 다른 말로 같은 소식 (카톡 + 키즈노트) | 장부 변화 없음 → 침묵 (`ledger_unchanged`) | `test_same_news_on_second_channel_is_silent_no_ledger_change` |
 | 첫 연결 전 이력 | 장부에 기준선으로만, 알림 없음 | `test_baseline_sends_no_alerts` |
-| 기준 이력 안의 오늘 할 일 | 연결 시 올라옴 | `test_baseline_keeps_today_med_request` |
+| 기준 이력 안의 오늘 할 일 | 연결 시 아침 요약 알림 하나로 올라옴 | `test_baseline_keeps_today_med_request`, `test_morning_summary_is_one_alert` |
 | 기한이 지났는데 완료 아님 | 한 번만 알림 (`overdue`) | `test_overdue_med_alerts_once` |
 | 투약의뢰서 필수 항목 누락 (서명 등) | 투약 리스트 `보류` + 알림 | `test_med_form_without_signature_is_held` |
 | 등록 보호자가 미등록 인계자를 알림 | 하원 전 알림 (전화 확인 불필요) | `test_unregistered_pickup_from_registered_parent_is_notice` |

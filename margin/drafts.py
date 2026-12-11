@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Callable, Protocol
 
+from .plain import teacher_text
 from .store import Store
 
 KINDS = ("투약보고서", "조리실_취소", "조리실_재준비", "의뢰서_요청", "원재료_확인", "안내")
@@ -71,10 +72,23 @@ def llm_writer(model) -> Writer:
     return write
 
 
+def refusal_reason(d: dict) -> str:
+    return f"선생님이 같은 건을 이미 거절함({d['decided_at']}): {d['decision_reason'] or '사유 없음'}"
+
+
 class Drafter:
     def __init__(self, store: Store, writer: Writer | None = None):
         self.store = store
         self.writer = writer
+
+    def refused(self, *, kind: str, ledger_id: int | None = None, key: str | None = None) -> dict | None:
+        """선생님이 거절한 '같은 건'. 장부 줄이 있으면 받는 사람 표기(LLM이 '지안 엄마'/'지안 어머님' 등으로 달리 쓸 수 있음)와
+        무관하게 같은 종류·같은 장부 줄이면 같은 건이다. 장부 줄이 없으면 refusal_key 전체로 비교한다."""
+        if ledger_id:
+            hits = [d for d in self.store.drafts(status="거절됨") if d["kind"] == kind and d["ledger_id"] == ledger_id]
+        else:
+            hits = self.store.drafts(status="거절됨", refusal_key=key) if key else []
+        return hits[-1] if hits else None
 
     def draft(self, *, recipient: str, kind: str, facts: str = "", child: str | None = None,
               date: str | None = None, ledger_id: int | None = None, apply_status: str | None = None,
@@ -90,11 +104,9 @@ class Drafter:
             recipient, content = med_report(self.store, row, given_at or at or "", facts or "없음")
 
         key = refusal_key(recipient, kind, child_id, date, ledger_id)
-        refused = self.store.drafts(status="거절됨", refusal_key=key)
-        if refused:
-            r = refused[-1]
-            return {"result": "skipped_refused_before", "refused_draft_id": r["id"],
-                    "reason": f"선생님이 같은 건을 이미 거절함({r['decided_at']}): {r['decision_reason'] or '사유 없음'}"}
+        r = self.refused(kind=kind, ledger_id=ledger_id, key=key)
+        if r:
+            return {"result": "skipped_refused_before", "refused_draft_id": r["id"], "reason": refusal_reason(r)}
         for d in self.store.drafts(status="초안", refusal_key=key):
             return {"result": "already_drafted", "draft": d}
 
@@ -104,6 +116,7 @@ class Drafter:
                 content = self.writer(kind=kind, recipient=recipient, facts=facts)
             else:
                 content = FALLBACK_TEMPLATES[kind].format(child=name, date=date or "", facts=facts)
+            content = teacher_text(content, self.store)   # 보내는 문장에 내부 id가 섞이지 않게
         d = self.store.create_draft(recipient=recipient, kind=kind, content=content, created_at=at,
                                     event_id=event_id, child_id=child_id, date=date, ledger_id=ledger_id,
                                     apply_status=apply_status, refusal_key=key)
