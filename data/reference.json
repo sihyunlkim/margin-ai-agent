@@ -1,0 +1,1003 @@
+{
+ "_note": "전부 합성 데이터, 가명. 전화번호는 010-0000-xxxx 형식의 가짜 번호.",
+ "class": {
+  "name": "햇살반",
+  "age": "만 2세",
+  "teacher": "담임 선생님"
+ },
+ "defaults": {
+  "pickup_time": "16:00"
+ },
+ "settings": {
+  "med_form_required_fields": [
+   "medicine",
+   "dose",
+   "times",
+   "count",
+   "storage",
+   "signature"
+  ],
+  "timezone": "Asia/Seoul"
+ },
+ "children": [
+  {
+   "id": "c01",
+   "name": "서아",
+   "birth_month": "2024-02",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c01-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c01-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c02",
+   "name": "하준",
+   "birth_month": "2024-03",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c02-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c02-dad"
+    }
+   ],
+   "allergies": [
+    {
+     "allergen": "달걀",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "id": "c03",
+   "name": "지우",
+   "birth_month": "2024-04",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c03-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c03-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c04",
+   "name": "도윤",
+   "birth_month": "2024-05",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c04-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c04-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c05",
+   "name": "하연",
+   "birth_month": "2024-06",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c05-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c05-dad"
+    }
+   ],
+   "allergies": [
+    {
+     "allergen": "사과",
+     "note": "두드러기"
+    }
+   ]
+  },
+  {
+   "id": "c06",
+   "name": "시우",
+   "birth_month": "2024-07",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c06-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c06-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c07",
+   "name": "수아",
+   "birth_month": "2024-08",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c07-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c07-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c08",
+   "name": "예준",
+   "birth_month": "2024-09",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c08-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c08-dad"
+    },
+    {
+     "relation": "할머니",
+     "contact_id": "g-c08-grandma"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c09",
+   "name": "지안",
+   "birth_month": "2024-10",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c09-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c09-dad"
+    }
+   ],
+   "allergies": [
+    {
+     "allergen": "땅콩",
+     "note": "아나필락시스 이력, 에피펜 보관"
+    }
+   ]
+  },
+  {
+   "id": "c10",
+   "name": "이준",
+   "birth_month": "2024-11",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c10-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c10-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c11",
+   "name": "윤서",
+   "birth_month": "2024-12",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c11-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c11-dad"
+    }
+   ],
+   "allergies": [],
+   "pickup_time": "17:30"
+  },
+  {
+   "id": "c12",
+   "name": "은우",
+   "birth_month": "2024-01",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c12-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c12-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c13",
+   "name": "하윤",
+   "birth_month": "2024-02",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c13-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c13-dad"
+    },
+    {
+     "relation": "할머니",
+     "contact_id": "g-c13-grandma"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c14",
+   "name": "유준",
+   "birth_month": "2024-03",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c14-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c14-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c15",
+   "name": "채원",
+   "birth_month": "2024-04",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c15-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c15-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c16",
+   "name": "건우",
+   "birth_month": "2024-05",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c16-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c16-dad"
+    }
+   ],
+   "allergies": [],
+   "pickup_time": "17:30"
+  },
+  {
+   "id": "c17",
+   "name": "소율",
+   "birth_month": "2024-06",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c17-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c17-dad"
+    }
+   ],
+   "allergies": []
+  },
+  {
+   "id": "c18",
+   "name": "서준",
+   "birth_month": "2024-07",
+   "guardians": [
+    {
+     "relation": "엄마",
+     "contact_id": "g-c18-mom"
+    },
+    {
+     "relation": "아빠",
+     "contact_id": "g-c18-dad"
+    }
+   ],
+   "allergies": [
+    {
+     "allergen": "우유",
+     "note": "유당불내증 아님, 우유 단백 알레르기"
+    }
+   ]
+  }
+ ],
+ "contacts": [
+  {
+   "id": "g-c01-mom",
+   "name": "서아 엄마",
+   "role": "보호자",
+   "child_id": "c01",
+   "identifiers": [
+    {
+     "id": "010-0000-1101",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c01-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c01-dad",
+   "name": "서아 아빠",
+   "role": "보호자",
+   "child_id": "c01",
+   "identifiers": [
+    {
+     "id": "010-0000-1201",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c01-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c02-mom",
+   "name": "하준 엄마",
+   "role": "보호자",
+   "child_id": "c02",
+   "identifiers": [
+    {
+     "id": "010-0000-1102",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c02-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c02-dad",
+   "name": "하준 아빠",
+   "role": "보호자",
+   "child_id": "c02",
+   "identifiers": [
+    {
+     "id": "010-0000-1202",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c02-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c03-mom",
+   "name": "지우 엄마",
+   "role": "보호자",
+   "child_id": "c03",
+   "identifiers": [
+    {
+     "id": "010-0000-1103",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c03-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c03-dad",
+   "name": "지우 아빠",
+   "role": "보호자",
+   "child_id": "c03",
+   "identifiers": [
+    {
+     "id": "010-0000-1203",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c03-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c04-mom",
+   "name": "도윤 엄마",
+   "role": "보호자",
+   "child_id": "c04",
+   "identifiers": [
+    {
+     "id": "010-0000-1104",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c04-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c04-dad",
+   "name": "도윤 아빠",
+   "role": "보호자",
+   "child_id": "c04",
+   "identifiers": [
+    {
+     "id": "010-0000-1204",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c04-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c05-mom",
+   "name": "하연 엄마",
+   "role": "보호자",
+   "child_id": "c05",
+   "identifiers": [
+    {
+     "id": "010-0000-1105",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c05-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c05-dad",
+   "name": "하연 아빠",
+   "role": "보호자",
+   "child_id": "c05",
+   "identifiers": [
+    {
+     "id": "010-0000-1205",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c05-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c06-mom",
+   "name": "시우 엄마",
+   "role": "보호자",
+   "child_id": "c06",
+   "identifiers": [
+    {
+     "id": "010-0000-1106",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c06-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c06-dad",
+   "name": "시우 아빠",
+   "role": "보호자",
+   "child_id": "c06",
+   "identifiers": [
+    {
+     "id": "010-0000-1206",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c06-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c07-mom",
+   "name": "수아 엄마",
+   "role": "보호자",
+   "child_id": "c07",
+   "identifiers": [
+    {
+     "id": "010-0000-1107",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c07-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c07-dad",
+   "name": "수아 아빠",
+   "role": "보호자",
+   "child_id": "c07",
+   "identifiers": [
+    {
+     "id": "010-0000-1207",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c07-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c08-mom",
+   "name": "예준 엄마",
+   "role": "보호자",
+   "child_id": "c08",
+   "identifiers": [
+    {
+     "id": "010-0000-1108",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c08-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c08-dad",
+   "name": "예준 아빠",
+   "role": "보호자",
+   "child_id": "c08",
+   "identifiers": [
+    {
+     "id": "010-0000-1208",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c08-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c08-grandma",
+   "name": "예준 할머니",
+   "role": "보호자",
+   "child_id": "c08",
+   "identifiers": [
+    {
+     "id": "010-0000-1308",
+     "channel": "kakao/sms"
+    }
+   ]
+  },
+  {
+   "id": "g-c09-mom",
+   "name": "지안 엄마",
+   "role": "보호자",
+   "child_id": "c09",
+   "identifiers": [
+    {
+     "id": "010-0000-1109",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c09-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c09-dad",
+   "name": "지안 아빠",
+   "role": "보호자",
+   "child_id": "c09",
+   "identifiers": [
+    {
+     "id": "010-0000-1209",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c09-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c10-mom",
+   "name": "이준 엄마",
+   "role": "보호자",
+   "child_id": "c10",
+   "identifiers": [
+    {
+     "id": "010-0000-1110",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c10-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c10-dad",
+   "name": "이준 아빠",
+   "role": "보호자",
+   "child_id": "c10",
+   "identifiers": [
+    {
+     "id": "010-0000-1210",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c10-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c11-mom",
+   "name": "윤서 엄마",
+   "role": "보호자",
+   "child_id": "c11",
+   "identifiers": [
+    {
+     "id": "010-0000-1111",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c11-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c11-dad",
+   "name": "윤서 아빠",
+   "role": "보호자",
+   "child_id": "c11",
+   "identifiers": [
+    {
+     "id": "010-0000-1211",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c11-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c12-mom",
+   "name": "은우 엄마",
+   "role": "보호자",
+   "child_id": "c12",
+   "identifiers": [
+    {
+     "id": "010-0000-1112",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c12-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c12-dad",
+   "name": "은우 아빠",
+   "role": "보호자",
+   "child_id": "c12",
+   "identifiers": [
+    {
+     "id": "010-0000-1212",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c12-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c13-mom",
+   "name": "하윤 엄마",
+   "role": "보호자",
+   "child_id": "c13",
+   "identifiers": [
+    {
+     "id": "010-0000-1113",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c13-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c13-dad",
+   "name": "하윤 아빠",
+   "role": "보호자",
+   "child_id": "c13",
+   "identifiers": [
+    {
+     "id": "010-0000-1213",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c13-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c13-grandma",
+   "name": "하윤 할머니",
+   "role": "보호자",
+   "child_id": "c13",
+   "identifiers": [
+    {
+     "id": "010-0000-1313",
+     "channel": "kakao/sms"
+    }
+   ]
+  },
+  {
+   "id": "g-c14-mom",
+   "name": "유준 엄마",
+   "role": "보호자",
+   "child_id": "c14",
+   "identifiers": [
+    {
+     "id": "010-0000-1114",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c14-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c14-dad",
+   "name": "유준 아빠",
+   "role": "보호자",
+   "child_id": "c14",
+   "identifiers": [
+    {
+     "id": "010-0000-1214",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c14-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c15-mom",
+   "name": "채원 엄마",
+   "role": "보호자",
+   "child_id": "c15",
+   "identifiers": [
+    {
+     "id": "010-0000-1115",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c15-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c15-dad",
+   "name": "채원 아빠",
+   "role": "보호자",
+   "child_id": "c15",
+   "identifiers": [
+    {
+     "id": "010-0000-1215",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c15-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c16-mom",
+   "name": "건우 엄마",
+   "role": "보호자",
+   "child_id": "c16",
+   "identifiers": [
+    {
+     "id": "010-0000-1116",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c16-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c16-dad",
+   "name": "건우 아빠",
+   "role": "보호자",
+   "child_id": "c16",
+   "identifiers": [
+    {
+     "id": "010-0000-1216",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c16-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c17-mom",
+   "name": "소율 엄마",
+   "role": "보호자",
+   "child_id": "c17",
+   "identifiers": [
+    {
+     "id": "010-0000-1117",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c17-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c17-dad",
+   "name": "소율 아빠",
+   "role": "보호자",
+   "child_id": "c17",
+   "identifiers": [
+    {
+     "id": "010-0000-1217",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c17-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c18-mom",
+   "name": "서준 엄마",
+   "role": "보호자",
+   "child_id": "c18",
+   "identifiers": [
+    {
+     "id": "010-0000-1118",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c18-mom",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "g-c18-dad",
+   "name": "서준 아빠",
+   "role": "보호자",
+   "child_id": "c18",
+   "identifiers": [
+    {
+     "id": "010-0000-1218",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:c18-dad",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "director",
+   "name": "원장님",
+   "role": "원장",
+   "identifiers": [
+    {
+     "id": "010-0000-0901",
+     "channel": "kakao/sms"
+    },
+    {
+     "id": "kn:director",
+     "channel": "kidsnote"
+    }
+   ]
+  },
+  {
+   "id": "kitchen",
+   "name": "조리실",
+   "role": "조리실",
+   "identifiers": [
+    {
+     "id": "010-0000-0902",
+     "channel": "kakao/sms"
+    }
+   ]
+  },
+  {
+   "id": "teacher-next",
+   "name": "옆 반 박선생님",
+   "role": "옆 반 교사",
+   "identifiers": [
+    {
+     "id": "010-0000-0903",
+     "channel": "kakao/sms"
+    }
+   ]
+  },
+  {
+   "id": "teacher-sub",
+   "name": "대체교사",
+   "role": "대체교사",
+   "identifiers": [
+    {
+     "id": "010-0000-0904",
+     "channel": "kakao/sms"
+    }
+   ]
+  },
+  {
+   "id": "class-channel",
+   "name": "우리 반 키즈노트 채널",
+   "role": "채널",
+   "identifiers": [
+    {
+     "id": "kn:class-channel",
+     "channel": "kidsnote"
+    }
+   ]
+  }
+ ]
+}
