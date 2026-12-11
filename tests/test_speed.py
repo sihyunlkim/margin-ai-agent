@@ -50,13 +50,20 @@ def test_per_role_env_overrides(monkeypatch):
         models.config("main", "turbo")
 
 
+OMITTED = {"type": "adaptive", "display": "omitted"}
+
+
 def test_streaming_and_thinking_summary_only_on_agent_roles(monkeypatch):
     main, interp = models.request_kwargs("main"), models.request_kwargs("interpret")
     assert main["streaming"] and main["thinking"] == {"type": "adaptive", "display": "summarized"}
-    assert "streaming" not in interp and "thinking" not in interp     # 구조화 출력은 한 번에 받는다
+    assert "streaming" not in interp and interp["thinking"] == OMITTED     # 구조화 출력은 한 번에 받는다
+    analyst = models.request_kwargs("analyst")
+    assert analyst["streaming"] and analyst["thinking"] == OMITTED          # 분석가 생각은 요청하지 않음 (reasoning_extraction 거절)
+    assert analyst["betas"] == [models.FALLBACK_BETA] and analyst["model_kwargs"] == {"fallbacks": "default"}
     monkeypatch.setenv("MARGIN_SHOW_THINKING", "0")
-    assert "thinking" not in models.request_kwargs("analyst")
-    assert models.request_kwargs("analyst")["streaming"]
+    assert models.request_kwargs("main")["thinking"] == OMITTED
+    monkeypatch.setenv("MARGIN_REFUSAL_FALLBACK", "0")
+    assert "betas" not in models.request_kwargs("analyst")
 
 
 # ---------------------------------------------------------------------- 실제 요청 모양 (전송 직전 가로채기)
@@ -99,8 +106,8 @@ def _runner(store, main, analyst, mapping):
 
 def test_main_agent_request_caches_static_prompt_and_streams_thinking(store, capture):
     pipe = _runner(store, models.build("main"), offline_models()[1], {"a": [ABSENT]})
-    with pytest.raises(Captured):
-        pipe.process(msg("a", "08:10", MOM_DOYUN, "선생님, 도윤이가 밤새 열이 나서 오늘 하루 쉴게요."))
+    outs = pipe.process(msg("a", "08:10", MOM_DOYUN, "선생님, 도윤이가 밤새 열이 나서 오늘 하루 쉴게요."))
+    assert any(o.reason_code == "agent_error" for o in outs)          # 실패해도 파이프라인은 멈추지 않는다
     p = capture[0]
     assert p["model"] == models.SONNET and p["stream"] is True
     assert p["thinking"] == {"type": "adaptive", "display": "summarized"}
@@ -116,9 +123,14 @@ def test_correction_analyst_request_is_opus_with_cached_prompt(store, capture):
     """메인은 오프라인 정책, 정정 분석가만 실제 ChatAnthropic → 분석가 요청을 잡는다."""
     pipe = _runner(store, offline_models()[0], models.build("analyst"), {"k1": [LUNCH], "a": [ABSENT]})
     seed_doyun(pipe)
-    with pytest.raises(Captured):
-        pipe.process(msg("a", "08:10", MOM_DOYUN, "선생님, 도윤이가 밤새 열이 나서 오늘 하루 쉴게요."))
+    outs = pipe.process(msg("a", "08:10", MOM_DOYUN, "선생님, 도윤이가 밤새 열이 나서 오늘 하루 쉴게요."))
     p = capture[-1]
+    assert p["thinking"] == OMITTED and p["fallbacks"] == "default" and p["betas"] == [models.FALLBACK_BETA]
+    # 정정 분석가 호출이 실패해도(여기서는 전송 직전에 끊음) 코드 규칙으로 연쇄가 처리된다
+    codes = [o.reason_code for o in outs]
+    assert "cascade_fallback" in codes and "awaiting_approval" in codes
+    rows = {r["item"]: r for r in store.read_ledger(child="도윤", date=D1)}
+    assert rows["투약"]["status"] == "취소됨" and rows["대체식"]["status"] == "보류"
     assert p["model"] == models.OPUS and p["output_config"]["effort"] == "high"
     assert p["system"][-1].get("cache_control") and p.get("cache_control")
     assert "정정 분석가" in "".join(b["text"] for b in p["system"])
@@ -291,3 +303,31 @@ def test_safety_net_marks_code_applied_outcome(store, skip_interpret):
     outs = pipe.process(msg("k1", "07:05", "010-0000-0902", "도윤이는 토마토리조또로 따로 준비할게요"))
     assert [(o.action, o.reason_code) for o in outs] == [("alert", "ledger_changed")]
     assert outs[0].details["applied_by"] == "code_safety_net"
+
+
+# ---------------------------------------------------------------------- 정정 분석가 실패해도 연쇄는 빠지지 않음
+def refusing_analyst():
+    def policy(messages):
+        raise RuntimeError("stop_reason=refusal (reasoning_extraction)")
+    return PolicyChatModel(policy=policy, model_name="refusing-analyst")
+
+
+def test_reversal_cascade_survives_analyst_refusal(store):
+    """live 09:30 장면: 정정 분석가가 API에서 거절돼도 결석 연쇄와 번복 연쇄가 그대로 나온다 (코드 규칙)."""
+    import bench
+    from margin.agent import AgentRunner
+    from replay import DATA, load_events
+    events = sorted(load_events(DATA / "events.jsonl"), key=lambda e: e["ts"])
+    events = events[: [e["id"] for e in events].index("e10b") + 1]
+    _, base = bench.run("offline", events)
+
+    interp = MessageInterpreter.from_file(DATA / "interpretations.json")
+    runner = AgentRunner(store, main_model=offline_models()[0], analyst_model=refusing_analyst(), interpreter=interp)
+    pipe = Pipeline(store, interp, agent=runner)
+    got = {ev["id"]: pipe.process(ev) for ev in events}
+    for ev_id in ("e06", "e10"):
+        assert any(o.reason_code == "cascade_fallback" for o in got[ev_id])       # 선생님께 이유가 보인다
+        want = [d for d in bench.decisions(next(o for e, o, _, _ in base if e["id"] == ev_id))]
+        have = [d for d in bench.decisions(got[ev_id]) if d[1] not in ("cascade_fallback", "agent_error")]
+        assert have == want
+    assert all(ok for _, ok in bench.doyun_checks(store))

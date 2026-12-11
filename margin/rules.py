@@ -96,3 +96,49 @@ def known_absence(store: Store, contact: dict | None, text: str, date: str) -> d
     if not rows or rows[0]["status"] == "취소됨" or "결석" not in rows[0]["content"]:
         return None
     return rows[0]
+
+
+# ---------------------------------------------------------------------- 모르는 사람 하원: 등록 보호자에게 묻고 답으로 정한다
+RELATIONS = ("외할머니", "외할아버지", "할머니", "할아버지", "외삼촌", "삼촌", "이모부", "이모", "고모부", "고모",
+             "숙모", "큰엄마", "큰아빠", "작은엄마", "작은아빠", "언니", "오빠", "누나", "형", "엄마", "아빠")
+REPLY_NO = re.compile(r"아니|안\s*돼|안되|모르는|보내지\s*마|보내지\s*말|절대|그런\s*연락|못\s*가세요|아닙니다")
+REPLY_YES = re.compile(r"^\s*네|맞아요|맞습니다|맞아|보내\s*주세요|보내주세요|괜찮아요|괜찮습니다|가도\s*돼|"
+                       r"데려가도|부탁드려요|그래\s*주세요")
+
+
+def claimed_relation(text: str) -> str | None:
+    """'지우 삼촌인데요' → '삼촌'. 긴 이름부터 찾는다 (외할머니 > 할머니)."""
+    return next((r for r in RELATIONS if r in (text or "")), None)
+
+
+def primary_guardian(store: Store, child_id: str, exclude: str | None = None) -> dict | None:
+    """확인을 물을 등록 보호자: 엄마 → 아빠 → 그 밖. 연락이 왔다고 주장된 관계(예: 할머니)는 빼고 고른다."""
+    order = {"엄마": 0, "아빠": 1}
+    gs = [g for g in store.guardians(child_id) if g["relation"] != exclude]
+    gs.sort(key=lambda g: order.get(g["relation"], 9))
+    for g in gs:
+        c = store.contact(g["contact_id"])
+        if c:
+            return c
+    return None
+
+
+def pickup_reply(store: Store, contact: dict | None, text: str, date: str) -> tuple[dict, bool] | None:
+    """등록 보호자가 '하원 확인' 요청(보낸 것)에 답한 것이면 (보류 중인 하원 줄, 허락 여부).
+    답이 분명하지 않으면(네·아니요가 없거나 둘 다 있거나 다른 이야기가 섞임) None → 에이전트가 본다."""
+    if not contact or not contact.get("child_id") or not text:
+        return None
+    rows = [r for r in store.read_ledger(child=contact["child_id"], date=date, item="하원")
+            if r["key"].startswith("unverified:") and r["status"] == "보류"]
+    if not rows:
+        return None
+    asked = [r for r in rows if any(d["kind"] == "하원_확인" and d["status"] == "전송됨" and d["ledger_id"] == r["id"]
+                                    for d in store.drafts())]
+    if not asked:
+        return None   # 아직 보호자에게 묻지 않았으면 이 메시지를 답으로 보지 않는다
+    no, yes = bool(REPLY_NO.search(text)), bool(REPLY_YES.search(text))
+    if no == yes:
+        return None
+    if re.search(r"약|투약|결석|간식|점심|내일", text):
+        return None   # 다른 일이 섞이면 코드가 단정하지 않는다
+    return asked[-1], yes

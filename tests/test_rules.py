@@ -52,9 +52,12 @@ def test_non_contact_message_never_reaches_interpreter(make_pipe):
 def test_unknown_sender_naming_child_needs_guardian_check(make_pipe, store):
     pipe = make_pipe()
     outs = pipe.process(msg("x1", "11:00", "010-5555-0101", "지우 삼촌인데요, 오늘 지우 데리러 가도 될까요?"))
-    assert actions(outs) == [("alert", "unknown_sender_mentions_child")]
+    assert actions(outs) == [("alert", "unknown_sender_mentions_child"), ("alert", "awaiting_approval")]
     row = store.read_ledger(child="지우", date=D1, item="하원")[0]
     assert row["status"] == "보류" and "보호자 확인 필요" in row["content"]
+    d = store.drafts(status="초안")[0]                         # 등록 보호자에게 확인 요청 (승인 후에만 전송)
+    assert d["kind"] == "하원_확인" and d["recipient"] == "지우 엄마" and "'지우 삼촌'이라고" in d["content"]
+    assert "확인 전까지는 지우를 보내지 않을게요" in d["content"]
 
 
 def test_child_name_inside_other_word_is_not_a_mention(store):
@@ -158,9 +161,12 @@ def test_no_overdue_alerts_before_connect(make_pipe):
 def test_med_form_without_signature_is_held(make_pipe, store):
     pipe = make_pipe()
     outs = pipe.process(form("f", "08:00", signature=False))
-    assert actions(outs) == [("alert", "med_form_incomplete")]
+    assert actions(outs) == [("alert", "med_form_incomplete"), ("alert", "awaiting_approval")]
     row = store.read_ledger(child="서아", item="투약")[0]
     assert row["status"] == "보류" and "보호자 서명" in row["content"]
+    d = store.drafts(status="초안")[0]                         # 보낸 보호자에게: 무엇이 빠졌고 어떻게 내면 되는지
+    assert d["kind"] == "의뢰서_요청" and d["recipient"] == "서아 엄마"
+    assert "보호자 서명이 빠져 있어서" in d["content"] and "서명까지 해서 보내 주세요" in d["content"]
 
 
 def test_signed_form_releases_hold(make_pipe, store):

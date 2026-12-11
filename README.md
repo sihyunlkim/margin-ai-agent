@@ -105,11 +105,13 @@ python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비�
 | --- | --- | --- | --- |
 | 메인 에이전트 (절차 따르기, 도구 고르기) | `claude-sonnet-5-5` · effort medium | `claude-opus-5-5` · high | 스트리밍 + 생각 요약 |
 | `interpret_message` | `claude-sonnet-5-5` · medium | `claude-opus-5-5` · high | 구조화 출력 `method="json_schema"`. 대본 속 메시지는 녹화본을 쓰므로 끼워 넣은 새 문장에만 쓰인다 |
-| `correction-analyst` | `claude-opus-5-5` · high | `claude-opus-5-5` · high | 스트리밍 + 생각 요약 |
+| `correction-analyst` | `claude-opus-5-5` · high | `claude-opus-5-5` · high | 스트리밍. 생각 요약은 받지 않음 + 서버 거절 폴백 (`fallbacks: "default"`) |
 | `draft_message` 문장 다듬기 | `claude-haiku-5-5` · low | 같음 | 사실만. 투약보고서는 LLM 없이 고정 양식 |
 
 바꾸는 법: `--models fast|opus` (replay.py, web.py, bench.py) 또는 `MARGIN_MODELS`. 역할별로는 `MARGIN_MAIN_MODEL`, `MARGIN_ANALYST_EFFORT` 같은 환경 변수.
 생각 요약을 끄려면 `MARGIN_SHOW_THINKING=0`.
+생각 요약은 메인 에이전트만 받는다. langchain-anthropic은 `effort`만 주면 생각 요약을 자동으로 켜는데, 정정 분석가 요청이 이 때문에 `reasoning_extraction`으로 거절된 적이 있어
+나머지 역할은 `display: "omitted"`를 명시한다. 정정 분석가는 서버 거절 폴백(beta `server-side-fallback-2026-07-01`)도 켠다. 계정에서 이 beta가 400이면 `MARGIN_REFUSAL_FALLBACK=0`.
 정정 분석가 effort는 `high`가 기본이다. `python bench.py --analyst-effort medium`에서 "회귀 없음"이 나오면 `MARGIN_ANALYST_EFFORT=medium`으로 바꿀 수 있다. 이 모델들은 `temperature`를 받지 않으므로 재현성은 녹화본(카세트)과 오프라인 정책 모델로 확보한다.
 
 **빠른 모델이 절차를 건너뛰어도 연쇄는 빠지지 않는다.** 출석 줄이 실제로 바뀌었는데 메인 에이전트가 정정 분석가를 부르지 않고 끝내면,
@@ -117,6 +119,8 @@ python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비�
 해석된 변경을 메인 에이전트가 장부에 반영하지 않고 끝내도(또는 해석조차 안 하고 끝내도) 코드가 같은 `update_ledger`로 반영한다
 (`AgentRunner._apply_missed_changes`). live에서 조리실의 "네, 도윤이 토마토리조또 다시 준비할게요."(e10b)를 Sonnet이 침묵으로 끝낸 적이 있어 넣었다.
 반영 여부(바뀜/그대로=침묵/보류)는 원래부터 장부와 가드가 정한다. 테스트 `test_kitchen_reply_updates_held_item_even_if_model_stops_early`.
+**정정 분석가가 실패해도 연쇄는 빠지지 않는다.** 분석가 호출이 거절·오류로 끝나거나 메인 에이전트 실행 자체가 예외로 끝나도, 출석 줄이 바뀌었는데 연쇄가 처리되지 않았으면
+코드가 같은 규칙(`offline.recommend`)으로 같은 날 줄을 정리하고 조리실 초안을 만든 뒤 `cascade_fallback` 알림을 남긴다 (`AgentRunner._code_cascade`, 테스트 `test_reversal_cascade_survives_analyst_refusal`).
 '하지 않는 일'은 원래부터 모델과 무관하게 코드 가드가 지킨다.
 
 **코드로 먼저 거르기.** 이미 장부에 '결석'인 아이에 대해 같은 보호자가 다시 보낸 결석 연락(다른 채널 포함)은 에이전트를 깨우지 않고
@@ -175,6 +179,7 @@ python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비�
 | 서명된 의뢰서 없이 투약을 확정하지 않는다 | 그 아이·날짜의 서명된 투약의뢰서가 없으면 투약 줄은 `보류` | `test_med_not_confirmed_without_signed_form` |
 | 이미 보낸 취소를 조용히 되살리지 않는다 | 취소 스냅샷이 있는 줄을 되살리면 `reconfirm_required` → `보류` | `test_sent_cancellation_is_not_silently_revived` |
 | 투약보고서에 LLM을 쓰지 않는다 | 고정 양식, 의뢰서 원문에서 옮김 | `test_med_report_is_fixed_template_without_llm` |
+| 모델의 혼잣말·메모를 내보내지 않는다 | 초안 검사(`draft_problems`: 영어 메모, "Hmm/wait/fix", 반복 문장, 지나치게 긴 글). 걸리면 고정 문형 → 장부 줄만으로 만든 문장으로 바꾸고, `Outbox.send`가 보내기 직전에 한 번 더 막음 (`BadDraftText`) | `tests/test_drafts_safety.py` |
 
 ## 추적 (LangSmith)
 
@@ -249,13 +254,14 @@ LLM이 쓴 이유에는 `sent_snapshots id 1, ledger_id 4`, `근거: e10` 같은
 | --- | --- | --- |
 | 연락처에 없는 발신자 | 내용을 읽지 않고 침묵 (`sender_not_contact`) | `test_non_contact_is_ignored_with_reason` |
 | 같은 아이의 다른 보호자가 60분 안에 출석·하원을 다르게 말함 | 최신 말로 반영하되 "보호자 말이 엇갈림" 알림 (`guardian_conflict`). 같은 보호자의 번복은 해당 없음 | `test_two_guardians_contradicting_is_flagged_to_teacher`, `test_agent_flags_contradicting_guardians` |
-| 모르는 발신자가 우리 반 아이 이름을 언급 | 하원 `보류` + "보호자 확인 필요" 알림 | `test_unknown_sender_naming_child_needs_guardian_check` |
+| 모르는 발신자가 우리 반 아이 이름을 언급 | 하원 `보류` + 등록 보호자(엄마 → 아빠 순)에게 "이 분 보내도 되나요" 확인 초안 (승인 후 전송) | `test_unknown_sender_naming_child_needs_guardian_check` |
+| 확인 요청을 받은 보호자의 분명한 네/아니요 답 | 하원 줄 `확인됨`(인계) 또는 `거절됨`(인계 안 함). 애매하거나 다른 이야기가 섞이면 에이전트가 본다 | `test_guardian_reply_settles_held_pickup`, `test_ambiguous_reply_is_left_to_agent` |
 | 같은 날 같은 관계자가 같은 내용 재전송 (채널 무관) | 침묵 (`duplicate_message`) | `test_exact_resend_is_silent_duplicate` |
 | 다른 말로 같은 소식 (카톡 + 키즈노트) | 장부 변화 없음 → 침묵 (`ledger_unchanged`) | `test_same_news_on_second_channel_is_silent_no_ledger_change` |
 | 첫 연결 전 이력 | 장부에 기준선으로만, 알림 없음 | `test_baseline_sends_no_alerts` |
 | 기준 이력 안의 오늘 할 일 | 연결 시 아침 요약 알림 하나로 올라옴 | `test_baseline_keeps_today_med_request`, `test_morning_summary_is_one_alert` |
 | 기한이 지났는데 완료 아님 | 한 번만 알림 (`overdue`) | `test_overdue_med_alerts_once` |
-| 투약의뢰서 필수 항목 누락 (서명 등) | 투약 리스트 `보류` + 알림 | `test_med_form_without_signature_is_held` |
+| 투약의뢰서 필수 항목 누락 (서명 등) | 투약 리스트 `보류` + 알림 + 보호자에게 "무엇이 빠졌고 어떻게 다시 보내면 되는지" 초안 (승인 후 전송) | `test_med_form_without_signature_is_held` |
 | 등록 보호자가 미등록 인계자를 알림 | 하원 전 알림 (전화 확인 불필요) | `test_unregistered_pickup_from_registered_parent_is_notice` |
 
 ## 리플레이 데이터
@@ -264,7 +270,7 @@ LLM이 쓴 이유에는 `sent_snapshots id 1, ledger_id 4`, `근거: e10` 같은
 
 이벤트 종류: `message`(kakao / sms / kidsnote / call_transcript), `med_form`(정형 투약의뢰서), `tick`, `connect`(첫 연결), `teacher_action`(선생님 체크), `teacher_sent`(선생님이 직접 보낸 것), `teacher_decision`(초안 승인/거절. 미리 적어 둔 선생님 결정이라 같은 하루를 몇 번이든 똑같이 재생).
 
-들어 있는 장면: 어제 들어온 오늘자 투약의뢰서(기준 이력), 조리실이 확정한 도윤 대체식(우유 제외), 서명 없는/있는 의뢰서, 카톡+키즈노트 중복 결석, 같은 메시지 재전송, **결석 → 조리실 취소 승인 → 번복 "늦게라도 갈게요" → 재준비 확인 승인 → 조리실 재확정**, 엄마가 알린 삼촌 하원, 모르는 번호의 "지우 삼촌인데요", 이름 없는 통화 기록, 원장님 교사회의 공지 → 다음 날 13:45 인수인계 메모 → 회의 중 모르는 이모의 하원 요청·투약 시각 → 15:00 복귀 요약, 13:30 투약 기한 초과, 투약 체크 → 투약보고서 초안 → 승인/거절, 서명 없는 카톡 투약 요청 → 의뢰서 요청 초안 거절 → 다시 묻지 않음, 원재료 없는 생일잔치 간식 → 알레르기 확인 보류, 친구 단톡·광고·택배 문자.
+들어 있는 장면: 어제 들어온 오늘자 투약의뢰서(기준 이력), 조리실이 확정한 도윤 대체식(우유 제외), 서명 없는/있는 의뢰서, 카톡+키즈노트 중복 결석, 같은 메시지 재전송, **결석 → 조리실 취소 승인 → 번복 "늦게라도 갈게요" → 재준비 확인 승인 → 조리실 재확정**, 엄마가 알린 삼촌 하원, 모르는 번호의 "지우 삼촌인데요" → 엄마에게 확인 → "네 동생 맞아요"로 인계 확인, 예준 할머니 사칭 → 엄마 "보내지 마세요"로 거절, 이름 없는 통화 기록, 원장님 교사회의 공지 → 다음 날 13:45 인수인계 메모 → 회의 중 모르는 이모의 하원 요청·투약 시각 → 15:00 복귀 요약, 13:30 투약 기한 초과, 투약 체크 → 투약보고서 초안 → 승인/거절, 서명 없는 카톡 투약 요청 → 의뢰서 요청 초안 거절 → 다시 묻지 않음, 원재료 없는 생일잔치 간식 → 알레르기 확인 보류, 친구 단톡·광고·택배 문자.
 
 ### 해석 녹화본
 

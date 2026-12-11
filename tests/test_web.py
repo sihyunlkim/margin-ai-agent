@@ -19,7 +19,7 @@ def counts(demo):
 def test_web_replay_makes_the_same_decisions_as_cli():
     d = web.Demo("offline")
     d.step("all")
-    assert counts(d) == {"alert": 38, "silence": 19, "record": 24, "baseline": 4}
+    assert counts(d) == {"alert": 45, "silence": 19, "record": 32, "baseline": 4}
     assert d.snapshot()["remaining"] == 0
 
 
@@ -53,7 +53,7 @@ def test_manual_approve_sends_and_script_decision_is_skipped():
 def test_manual_reject_is_not_sent_and_not_asked_again():
     d = web.Demo("offline", decisions="manual")
     d.step("scene", "e33a")
-    req = [x for x in d.store.drafts(status="초안") if x["kind"] == "의뢰서_요청"]
+    req = [x for x in d.store.drafts(status="초안") if x["kind"] == "의뢰서_요청" and x["child_id"] == "c09"]
     assert req
     d.decide(req[0]["id"], False, "종이 의뢰서를 가져오신대요")
     assert d.store.draft(req[0]["id"])["status"] == "거절됨"
@@ -83,7 +83,7 @@ def test_http_server_serves_page_and_state():
     try:
         assert b"Margin" in urllib.request.urlopen(base + "/").read()
         state = json.loads(urllib.request.urlopen(base + "/api/state").read())
-        assert state["remaining"] == 62 and state["agent"] == "offline"
+        assert state["remaining"] == 69 and state["agent"] == "offline"
         req = urllib.request.Request(base + "/api/step", data=b'{"mode":"day"}',
                                      headers={"Content-Type": "application/json"})
         out = json.loads(urllib.request.urlopen(req).read())
