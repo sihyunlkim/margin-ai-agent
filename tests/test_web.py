@@ -19,7 +19,7 @@ def counts(demo):
 def test_web_replay_makes_the_same_decisions_as_cli():
     d = web.Demo("offline")
     d.step("all")
-    assert counts(d) == {"alert": 31, "silence": 19, "record": 18, "baseline": 4}
+    assert counts(d) == {"alert": 38, "silence": 19, "record": 24, "baseline": 4}
     assert d.snapshot()["remaining"] == 0
 
 
@@ -83,7 +83,7 @@ def test_http_server_serves_page_and_state():
     try:
         assert b"Margin" in urllib.request.urlopen(base + "/").read()
         state = json.loads(urllib.request.urlopen(base + "/api/state").read())
-        assert state["remaining"] == 52 and state["agent"] == "offline"
+        assert state["remaining"] == 62 and state["agent"] == "offline"
         req = urllib.request.Request(base + "/api/step", data=b'{"mode":"day"}',
                                      headers={"Content-Type": "application/json"})
         out = json.loads(urllib.request.urlopen(req).read())

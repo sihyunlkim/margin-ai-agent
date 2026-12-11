@@ -52,6 +52,8 @@ h1, h2, h3 { margin: 0; font-weight: 700; }
 .class-name { margin: 4px 0 0; color: #aeb8cf; font-size: 12.5px; }
 .clock { display: flex; flex-direction: column; padding-left: 24px; border-left: 1px solid #39456a; }
 .clock-date { font-size: 13px; color: #c7cfe2; }
+.meet-badge { margin-top: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #39456a; color: #e7ebf5; align-self: flex-start; }
+.meet-badge.now { background: var(--violet, #6b4fbb); color: #fff; font-weight: 600; }
 .clock-time { font-family: var(--serif); font-size: 34px; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .controls { display: flex; flex-wrap: wrap; gap: 6px; }
 .modes { display: flex; gap: 8px; }
@@ -207,6 +209,8 @@ h1, h2, h3 { margin: 0; font-weight: 700; }
   border-left: 1.5px solid var(--violet); border-bottom: 1.5px solid var(--violet); border-bottom-left-radius: 6px;
 }
 .note.cascade .tag { color: var(--violet); }
+.note.handover { background: #f1ecff; border-left: 3px solid var(--violet, #6b4fbb); border-radius: 0; }
+.note.handover .tag { color: var(--violet, #6b4fbb); }
 .note.approval { background: #fff; border: 1.5px solid var(--ink); }
 .note.approval .tag { color: var(--ink); }
 .note.lit { outline: 2px solid var(--violet); outline-offset: 1px; }

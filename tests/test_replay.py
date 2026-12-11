@@ -17,7 +17,7 @@ def test_replay_is_in_time_order_and_covers_days(full_replay):
     _, _, events = full_replay
     assert [e["ts"] for e in events] == sorted(e["ts"] for e in events)
     assert len({e["ts"][:10] for e in events}) >= 3
-    assert 35 <= len(events) <= 60
+    assert 35 <= len(events) <= 70
 
 
 def test_every_silence_has_a_reason(full_replay):

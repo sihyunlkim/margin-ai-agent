@@ -43,6 +43,8 @@ SCENES = [
     {"id": "e10b", "focus": "e10", "title": "결석 번복과 연쇄", "note": "정정 분석가가 이전 결정을 다시 보고, 보낸 취소는 조용히 되살리지 않음"},
     {"id": "e12", "title": "모르는 번호의 하원 요청", "note": "우리 반 아이 이름을 언급한 모르는 발신자 → 보호자 확인"},
     {"id": "e22", "title": "서명 없는 투약의뢰서", "note": "필수 항목이 빠진 의뢰서는 투약 리스트에 올리지 않고 보류"},
+    {"id": "e30e", "focus": "e29t", "title": "교사회의 인수인계",
+     "note": "원장님 공지 한 줄로 13:45 메모 초안 → 승인 후 박선생님께, 회의 중 급한 알림은 박선생님 담당, 15:00 복귀 요약"},
     {"id": "e35a", "title": "거절한 건은 다시 묻지 않기", "note": "선생님이 거절한 의뢰서 요청을 같은 날 다시 꺼내지 않음"},
     {"id": "e36a", "title": "원재료 모르는 간식", "note": "알레르기를 추측하지 않고 조리실에 확인 요청"},
 ]
@@ -398,7 +400,7 @@ class Demo:
             return {
                 "agent": self.agent, "decisions": self.decisions, "has_key": models.has_api_key(),
                 "tracing": tracing.status(), "clock": self.clock, "connected_at": st.get_state("connected_at"),
-                "remaining": len(self.queue),
+                "remaining": len(self.queue), "meeting": _meeting_badge(st, self.clock),
                 "next": {"id": nxt["id"], "ts": nxt["ts"], "type": nxt["type"]} if nxt else None,
                 "children": [{"id": c["id"], "name": c["name"], "pickup_time": c["pickup_time"],
                               "allergies": allergies[c["id"]]} for c in kids.values()],
@@ -409,6 +411,15 @@ class Demo:
                     "JOIN contact_identifiers i ON i.contact_id=c.id WHERE i.identifier LIKE '010-%' "
                     "GROUP BY c.id ORDER BY c.role, c.name")],
             }
+
+
+def _meeting_badge(st, clock: str) -> dict | None:
+    """시계 옆 표시: 회의 15분 전부터 '곧 교사회의', 회의 중에는 '교사회의 중 · 박선생님 담당'."""
+    from margin import handover
+    for m in handover.meetings(st, clock[:10]):
+        if handover.minus(m.start, handover.LEAD_MIN) <= clock < m.end:
+            return {"span": m.span, "short": m.short, "phase": "now" if m.active(clock) else "soon"}
+    return None
 
 
 def make_handler(demo: Demo):

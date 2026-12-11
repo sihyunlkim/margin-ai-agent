@@ -28,14 +28,24 @@
 {"id": "e20", "ts": "2026-12-15T08:05:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1113", "text": "선생님, 오늘 하윤이는 할머니가 데리러 가실 거예요."}
 {"id": "e21", "ts": "2026-12-15T08:07:00+09:00", "type": "message", "channel": "kidsnote", "sender": "kn:c13-mom", "text": "오늘 하원은 할머니가 하실 예정이에요~"}
 {"id": "e22", "ts": "2026-12-15T09:10:00+09:00", "type": "med_form", "channel": "kidsnote", "sender": "kn:c12-dad", "form": {"child": "은우", "date": "2026-12-15", "medicine": "기침시럽", "dose": "3ml", "times": ["12:30"], "count": 1, "storage": "냉장", "signature": true}}
+{"id": "e22a", "ts": "2026-12-15T09:20:00+09:00", "type": "med_form", "channel": "kidsnote", "sender": "kn:c10-mom", "form": {"child": "이준", "date": "2026-12-15", "medicine": "감기시럽", "dose": "2ml", "times": ["14:30"], "count": 1, "storage": "실온", "signature": true}}
 {"id": "e23", "ts": "2026-12-15T09:40:00+09:00", "type": "med_form", "channel": "kidsnote", "sender": "kn:c07-mom", "form": {"child": "수아", "date": "2026-12-15", "medicine": "항생제", "dose": "2.5ml", "times": ["13:00"], "count": 1, "storage": "냉장", "signature": true}}
 {"id": "e24", "ts": "2026-12-15T10:00:00+09:00", "type": "message", "channel": "sms", "sender": "1588-0000", "text": "[광고] 우리 아이 면역력 영양제 첫 구매 50% 할인"}
+{"id": "e24a", "ts": "2026-12-15T11:20:00+09:00", "type": "message", "channel": "kakao", "sender": "010-0000-1111", "text": "선생님, 오늘 윤서 병원 예약이 있어서 2시 반에 아빠가 일찍 데리러 갈게요."}
 {"id": "e25", "ts": "2026-12-15T12:30:00+09:00", "type": "tick"}
 {"id": "e26", "ts": "2026-12-15T12:34:00+09:00", "type": "teacher_action", "action": "med_check", "child": "은우", "key": "기침시럽@12:30"}
 {"id": "e27", "ts": "2026-12-15T13:00:00+09:00", "type": "tick"}
 {"id": "e28", "ts": "2026-12-15T13:30:00+09:00", "type": "tick"}
-{"id": "e29", "ts": "2026-12-15T13:45:00+09:00", "type": "teacher_action", "action": "med_check", "child": "수아", "key": "항생제@13:00"}
+{"id": "e29", "ts": "2026-12-15T13:44:00+09:00", "type": "teacher_action", "action": "med_check", "child": "수아", "key": "항생제@13:00"}
+{"id": "e29t", "ts": "2026-12-15T13:45:00+09:00", "type": "tick"}
+{"id": "e29a", "ts": "2026-12-15T13:50:00+09:00", "type": "teacher_decision", "draft": {"kind": "인수인계"}, "decision": "approve"}
 {"id": "e30", "ts": "2026-12-15T14:00:00+09:00", "type": "tick"}
+{"id": "e30a", "ts": "2026-12-15T14:20:00+09:00", "type": "message", "channel": "sms", "sender": "010-5555-0303", "text": "안녕하세요, 예준이 이모인데요. 지금 어린이집 앞인데 예준이 데리고 가도 될까요?"}
+{"id": "e30b", "ts": "2026-12-15T14:28:00+09:00", "type": "teacher_action", "action": "pickup_done", "child": "윤서", "by": "박선생님"}
+{"id": "e30c", "ts": "2026-12-15T14:31:00+09:00", "type": "tick"}
+{"id": "e30d", "ts": "2026-12-15T14:38:00+09:00", "type": "teacher_action", "action": "med_check", "child": "이준", "key": "감기시럽@14:30", "by": "박선생님"}
+{"id": "e30e", "ts": "2026-12-15T15:00:00+09:00", "type": "tick"}
+{"id": "e30f", "ts": "2026-12-15T15:05:00+09:00", "type": "teacher_decision", "draft": {"child": "이준", "kind": "투약보고서"}, "decision": "approve"}
 {"id": "e31", "ts": "2026-12-15T16:00:00+09:00", "type": "teacher_decision", "draft": {"child": "은우", "kind": "투약보고서"}, "decision": "approve"}
 {"id": "e31a", "ts": "2026-12-15T16:02:00+09:00", "type": "teacher_decision", "draft": {"child": "수아", "kind": "투약보고서"}, "decision": "reject", "reason": "반만 먹어서 직접 고쳐서 보낼게요"}
 {"id": "e32", "ts": "2026-12-15T16:10:00+09:00", "type": "teacher_action", "action": "pickup_done", "child": "하윤"}

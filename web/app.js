@@ -142,6 +142,12 @@ function renderTop() {
   const d = S.clock.slice(0, 10);
   $("#clockDate").textContent = dayLabel(d).long + (S.connected_at ? "" : " · 연결 전");
   $("#clockTime").textContent = hm(S.clock);
+  const mb = $("#meetBadge"), mt = S.meeting;
+  mb.hidden = !mt;
+  if (mt) {
+    mb.textContent = mt.phase === "now" ? `교사회의 중 · ${mt.short} 담당` : `곧 교사회의 (${mt.span})`;
+    mb.classList.toggle("now", mt.phase === "now");
+  }
   const total = S.log.filter((l) => l.origin === "script").length + S.remaining;
   $("#progressBar").style.width = `${total ? (100 * (total - S.remaining)) / total : 0}%`;
   $("#agentSel").value = S.agent;
@@ -235,12 +241,14 @@ function leftHTML(l) {
 }
 
 function noteKind(o) {
+  const h = (o.details && o.details.handover) || {};
+  if (h.urgent) return "handover";
   if (o.reason_code === "guardian_conflict") return "conflict";
   if (o.reason_code === "awaiting_approval") return "approval";
   if (o.reason_code === "cascade_change" || (o.details && o.details.cascade)) return "cascade";
   return o.action;
 }
-const TAG = { conflict: "확인 필요", alert: "알림", cascade: "↳ 연쇄", approval: "승인 요청", silence: "침묵", baseline: "기준선", record: "기록", pending: "보류" };
+const TAG = { handover: "박선생님께", conflict: "확인 필요", alert: "알림", cascade: "↳ 연쇄", approval: "승인 요청", silence: "침묵", baseline: "기준선", record: "기록", pending: "보류" };
 
 function noteHTML(o) {
   const k = noteKind(o), d = o.details || {};
@@ -250,9 +258,18 @@ function noteHTML(o) {
     body = `<span class="change"><b>${esc(kid(o.child_id))} ${esc(o.item || "")}</b> ${st(d.before_status)}<span class="arrow">→</span>${st(d.status)}</span>
       <span class="why">${esc(d.cascade)}</span>`;
   } else if (k === "approval") {
-    const m = o.reason.match(/^승인 대기: (.+?)에게 보낼 (.+?) 초안 — ([\s\S]*)$/);
-    body = m ? `<b>${esc(m[1])}</b>에게 보낼 ${esc(m[2])} 초안을 만들었어요. 선생님이 승인해야 보내져요.<span class="why">“${esc(m[3].slice(0, 90))}${m[3].length > 90 ? "…" : ""}”</span>`
+    const m = ((d.handover && d.handover.original) || o.reason).match(/^승인 대기: (.+?)에게 보낼 (.+?) 초안 — ([\s\S]*)$/);
+    body = m ? `${d.handover && d.handover.deferred ? "교사회의 중이라 끝나고 확인하셔도 돼요. " : ""}<b>${esc(m[1])}</b>에게 보낼 ${esc(m[2])} 초안을 만들었어요. 선생님이 승인해야 보내져요.<span class="why">“${esc(m[3].slice(0, 90))}${m[3].length > 90 ? "…" : ""}”</span>`
              : esc(o.reason);
+  } else if (o.reason_code === "handover_memo_drafted" && d.memo) {
+    const [head, ...lines] = d.memo.split("\n");
+    body = `<b>인수인계 메모 초안</b> · ${esc(d.to)}께. 선생님이 승인해야 보내져요.<span class="why">${esc(head)}<br>${lines.map(esc).join("<br>")}</span>`;
+  } else if (o.reason_code === "handover_return" && d.sections) {
+    body = `<b>${esc(d.head)}</b><span class="why">${d.sections.map(([k, v]) => `<b>${esc(k)}</b>: ${v.length ? v.map(esc).join("<br>　") : "없음"}`).join("<br>")}</span>`;
+  } else if (d.handover && d.handover.original) {
+    const h = d.handover;
+    body = h.urgent ? `<b>교사회의 중이라 ${esc(h.to)}께 바로 알렸어요</b><span class="why">${esc(h.original)}</span>`
+                    : `교사회의 중이라 끝나고 모아 드려요<span class="why">${esc(h.original.split(" — ")[0])}</span>`;
   } else if (o.reason_code === "baseline_due_today" && d.items) {
     body = `아침 요약 · 연결 전에 들어온 것 중 오늘 할 일 ${d.items.length}건<span class="why">${d.items.map((i) => `${esc(kid(i.child_id))} ${esc(i.item)}: ${esc(i.content)}`).join("<br>")}</span>`;
   } else if (o.reason_code === "guardian_conflict" && d.earlier) {
@@ -266,7 +283,7 @@ function noteHTML(o) {
   } else {
     body = esc(o.reason);
   }
-  return `<div class="note ${k}"${data}><span class="tag">${TAG[k] || esc(o.action)}</span>${body}</div>`;
+  return `<div class="note ${k}"${data}><span class="tag">${k === "handover" ? esc(d.handover.to.split(" ").pop()) + "께" : TAG[k] || esc(o.action)}</span>${body}</div>`;
 }
 
 function pathHTML(l) {
