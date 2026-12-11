@@ -245,3 +245,49 @@ def test_first_absence_and_other_guardian_child_are_not_filtered(store):
     assert rules.known_absence(store, contact, "오늘 하루 쉴게요", D1)               # 이제 결석
     assert rules.known_absence(store, contact, "오늘 하루 쉴게요", "2026-12-15") is None   # 다른 날
     assert rules.known_absence(store, None, "오늘 하루 쉴게요", D1) is None          # 관계자 아님
+
+
+# ---------------------------------------------------------------------- 반영 안전망: 해석된 변경을 모델이 건너뛰어도 장부에 반영
+def lazy_main_policy(skip_interpret: bool = False):
+    """해석까지 하고(또는 해석도 안 하고) 장부 반영 없이 '침묵'으로 끝내는 메인 모델.
+    live에서 Sonnet이 조리실의 "다시 준비할게요"(e10b)를 이렇게 끝낸 적이 있다. 출석 변경은 그대로 둔다."""
+    def policy(messages):
+        out = main_policy(messages)
+        calls = out.tool_calls or []
+        if skip_interpret and any(c["name"] == "interpret_message" for c in calls):
+            return AIMessage("장부와 관련 없어 보여 침묵합니다.")
+        ups = [c for c in calls if c["name"] == "update_ledger" and not c["args"].get("cascade")]
+        if ups and all(c["args"]["item"] != "출석" for c in ups):
+            return AIMessage("확인 회신이라 따로 할 일이 없어 침묵합니다.")
+        return out
+    return PolicyChatModel(policy=policy)
+
+
+def test_kitchen_reply_updates_held_item_even_if_model_stops_early(store):
+    """도윤 장면 전체(e10b까지)를 게으른 메인 모델로 돌려도 결정이 오프라인 기준과 같다.
+    특히 e10b: 조리실 재준비 확인 → 대체식 '확인됨' (보류 풀림)."""
+    import bench
+    from margin.agent import AgentRunner
+    from replay import DATA, load_events
+    events = sorted(load_events(DATA / "events.jsonl"), key=lambda e: e["ts"])
+    events = events[: [e["id"] for e in events].index("e10b") + 1]
+    _, base = bench.run("offline", events)
+
+    interp = MessageInterpreter.from_file(DATA / "interpretations.json")
+    runner = AgentRunner(store, main_model=lazy_main_policy(), analyst_model=offline_models()[1],
+                         interpreter=interp)
+    pipe = Pipeline(store, interp, agent=runner)
+    got = [(ev["id"], bench.decisions(pipe.process(ev))) for ev in events]
+    assert got == [(ev["id"], bench.decisions(o)) for ev, o, _, _ in base]
+    lunch = next(r for r in store.read_ledger(child="도윤", date=D1, item="대체식"))
+    assert lunch["status"] == "확인됨" and "토마토리조또" in lunch["content"]
+    assert all(ok for _, ok in bench.doyun_checks(store))
+
+
+@pytest.mark.parametrize("skip_interpret", [False, True])
+def test_safety_net_marks_code_applied_outcome(store, skip_interpret):
+    """해석 뒤에 멈춘 경우와 해석조차 안 한 경우 모두 코드가 반영한다."""
+    pipe = _runner(store, lazy_main_policy(skip_interpret), offline_models()[1], {"k1": [LUNCH]})
+    outs = pipe.process(msg("k1", "07:05", "010-0000-0902", "도윤이는 토마토리조또로 따로 준비할게요"))
+    assert [(o.action, o.reason_code) for o in outs] == [("alert", "ledger_changed")]
+    assert outs[0].details["applied_by"] == "code_safety_net"
