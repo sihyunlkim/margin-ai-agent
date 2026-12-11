@@ -227,9 +227,15 @@ function leftHTML(l) {
     return `<div class="meta">${time}<span class="who">${by}</span></div>
       <div class="bubble teacher">${ok ? (ev.content ? "초안을 고쳐서 승인" : "초안 승인") : "초안 거절"}${ev.reason ? ` · “${esc(ev.reason)}”` : ""}</div>`;
   }
+  if (t === "teacher_edit") {
+    const verb = { add: "할 일 추가", delete: "할 일 삭제" }[ev.op] || "장부 직접 수정";
+    return `<div class="meta">${time}<span class="who">선생님 (폰에서 수동 수정)</span></div>
+      <div class="bubble teacher">${esc(kid(ev.child))} ${esc(ev.item)} ${verb}${ev.content ? ` · “${esc(ev.content)}”` : ""}${ev.deadline ? ` · ${hm(ev.deadline)}` : ""}</div>`;
+  }
   if (t === "teacher_action") {
-    const what = ev.action === "med_check" ? "투약 완료 체크" : ev.action === "pickup_done" ? "하원 완료 체크" : ev.action;
-    return `<div class="meta">${time}<span class="who">선생님</span></div><div class="bubble teacher">${esc(ev.child)} ${what}</div>`;
+    const what = ev.action === "med_check" ? "투약 완료 체크" : ev.action === "pickup_done" ? "하원 완료 체크" : ev.action === "mark_done" ? `${ev.item} 완료 체크` : ev.action;
+    const who = l.origin === "teacher" ? "선생님 (할 일 목록에서)" : "선생님";
+    return `<div class="meta">${time}<span class="who">${who}</span></div><div class="bubble teacher">${esc(kid(ev.child))} ${esc(what)}</div>`;
   }
   if (t === "teacher_sent") {
     return `<div class="meta">${time}<span class="who">선생님이 직접 보냄</span></div><div class="bubble teacher">${esc(ev.recipient)} ← ${esc(ev.content)}</div>`;
@@ -244,7 +250,7 @@ function leftHTML(l) {
 function noteKind(o) {
   const h = (o.details && o.details.handover) || {};
   if (h.urgent) return "handover";
-  if (o.reason_code === "guardian_conflict") return "conflict";
+  if (o.reason_code === "guardian_conflict" || o.reason_code === "teacher_edit_conflict") return "conflict";
   if (o.reason_code === "awaiting_approval") return "approval";
   if (o.reason_code === "cascade_change" || (o.details && o.details.cascade)) return "cascade";
   return o.action;
@@ -287,6 +293,14 @@ function noteHTML(o) {
     const [a, b] = editDiff(d.original, d.edited);
     body = `<b>선생님이 고쳐서 승인</b> · ${esc(o.reason.replace(/^선생님이 고쳐서 승인: /, ""))}
       <span class="edit-diff"><span class="was">${esc(a)}</span><span class="arrow">→</span><b>${esc(b)}</b></span>`;
+  } else if (/^teacher_manual_/.test(o.reason_code)) {
+    const verb = { teacher_manual_add: "추가", teacher_manual_delete: "삭제(취소로 남김)" }[o.reason_code] || "수정";
+    const was = d.before != null ? `<span class="was">${esc(d.before)} (${esc(d.before_status)})</span><span class="arrow">→</span>` : "";
+    body = `<b>선생님 수동 ${verb}</b> · ${esc(kid(o.child_id))} ${esc(o.item || "")} · 출처: 선생님 수동 수정
+      <span class="edit-diff">${was}<b>${esc(d.content)} (${esc(d.status)})${d.deadline ? ` · ${hm(d.deadline)}` : ""}</b></span>`;
+  } else if (o.reason_code === "teacher_edit_conflict") {
+    body = `<b>선생님이 고친 내용과 새 메시지가 달라요</b> · ${esc(kid(o.child_id))} ${esc(o.item || "")} · 덮어쓰지 않았어요
+      <span class="why">선생님: ${esc(d.teacher)}<br>새 메시지: ${esc(d.proposed)}${d.quote ? ` (“${esc(d.quote)}”)` : ""}<br>어느 쪽이 맞는지 확인해 주세요.</span>`;
   } else if (o.reason_code === "teacher_edit_blocked") {
     body = `<b>고친 문장은 보내지 않았어요</b> · 초안은 그대로 승인 대기<span class="why">${esc(o.reason.replace(/^고친 문장을 보낼 수 없어요: /, ""))}</span>`;
   } else if (o.reason_code === "ledger_changed" && d.before && d.before !== d.content) {
@@ -450,7 +464,7 @@ function rowHTML(r) {
     return `<li><time>${esc(dayLabel(h.at.slice(0, 10)).short)} ${hm(h.at)}</time>${esc(h.content)} ${st(h.status)}${by ? ` <span class="why" style="display:inline">· ${esc(by)}</span>` : ""}</li>`;
   }).join("")}</ol>` : "";
   return `<div class="row${changed ? " changed" : ""}${r.status === "취소됨" ? " cancelled" : ""}" data-row="${r.id}" tabindex="0" title="눌러서 변경 이력 보기">
-    <span class="item">${esc(r.item)}</span><span class="content">${esc(r.content)}${r.deadline ? ` <span class="why" style="display:inline">· 기한 ${hm(r.deadline)}</span>` : ""}</span>${st(r.status)}${hist}</div>`;
+    <span class="item">${esc(r.item)}</span><span class="content">${esc(r.content)}${r.source === "teacher" ? ` <span class="mine">선생님 수정</span>` : ""}${r.deadline ? ` <span class="why" style="display:inline">· 기한 ${hm(r.deadline)}</span>` : ""}</span>${st(r.status)}${hist}</div>`;
 }
 
 // ── 승인 대기 · 보낸 것 ─────────────────────────────

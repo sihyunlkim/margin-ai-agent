@@ -301,6 +301,7 @@ class Outbox:
         if d["apply_status"] and d["ledger_id"]:
             row = self.store.ledger_row(d["ledger_id"])
             res = self.store.update_ledger(row["child_id"], row["date"], row["item"], row["content"],
-                                           d["apply_status"], key=row["key"], deadline=row["deadline"], at=at)
+                                           d["apply_status"], key=row["key"], deadline=row["deadline"], at=at,
+                                           source="approved")   # 선생님이 승인한 전송의 결과
             applied = {"result": res["result"], "status": res["after"]["status"]}
         return {"result": "sent", "draft": self.store.draft(draft_id), "ledger": applied}

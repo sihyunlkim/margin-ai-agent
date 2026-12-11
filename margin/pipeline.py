@@ -91,6 +91,14 @@ def ledger_outcome(store: Store, event_id: str, ts: str, ch: dict, res: dict, mo
     if cascade_why:
         details["cascade"] = cascade_why
     lb = label(store, row)
+    if res["result"] == "teacher_conflict":
+        # 선생님이 직접 고친 줄: 메시지·에이전트가 덮어쓰지 않고, 엇갈린 내용을 선생님께 묻는다
+        p = res["proposed"]
+        details.update({"proposed": p["content"], "proposed_status": p["status"], "teacher": row["content"]})
+        return Outcome(event_id, ts, ALERT if mode != BASELINE else mode, "teacher_edit_conflict",
+                       f"선생님이 직접 고친 내용과 새 메시지가 달라요 → 덮어쓰지 않고 확인 요청: {lb} · "
+                       f"선생님: {row['content']} ({row['status']}) / 새 메시지: {p['content']} ({p['status']})",
+                       *where, details)
     if res["result"] == "no_change":
         return Outcome(event_id, ts, SILENCE, "ledger_unchanged", f"장부 변화 없음: {lb} 이미 '{row['content']}'",
                        *where, details)
@@ -220,6 +228,7 @@ class Pipeline:
             "teacher_action": self._on_teacher_action,
             "teacher_sent": self._on_teacher_sent,
             "teacher_decision": self._on_teacher_decision,
+            "teacher_edit": self._on_teacher_edit,
         }.get(ev["type"])
         if handler is None:
             outs = [Outcome(ev["id"], ts, SILENCE, "unknown_event_type", f"알 수 없는 이벤트 종류: {ev['type']}")]
@@ -410,8 +419,11 @@ class Pipeline:
     def _on_teacher_action(self, ev: dict, *_):
         ts, child = ev["ts"], ev["child"]
         date = ev.get("date") or _kdate(ts)
-        item, key = {"med_check": ("투약", ev.get("key", "default")),
-                     "pickup_done": ("하원", ev.get("key", "default"))}[ev["action"]]
+        if ev["action"] == "mark_done":   # 화면의 체크 동그라미: 장부 줄 하나를 완료로 (출석·대체식·일반업무 등)
+            item, key = ev["item"], ev.get("key", "default")
+        else:
+            item, key = {"med_check": ("투약", ev.get("key", "default")),
+                         "pickup_done": ("하원", ev.get("key", "default"))}[ev["action"]]
         res = self.store.set_status(child, date, item, "완료", key=key, at=ts, event_id=ev["id"])
         if res["result"] == "not_found":
             return [Outcome(ev["id"], ts, SILENCE, "teacher_action_no_row",
@@ -424,6 +436,57 @@ class Pipeline:
             d = self.drafter.draft(recipient="", kind="투약보고서", ledger_id=res["ledger_id"], facts=ev.get("note", ""),
                                    event_id=ev["id"], at=ts, given_at=ts)
             outs.append(self._draft_outcome(ev, d))
+        return outs
+
+    def _on_teacher_edit(self, ev: dict, *_):
+        """선생님 수동 수정 (폰의 할 일 목록에서 줄을 고치기·추가·삭제).
+
+        선생님 말이 기준이다: 줄에 source='teacher'를 남기고, 나중에 메시지·에이전트가 다르게 바꾸려 하면
+        덮어쓰지 않고 teacher_edit_conflict로 묻는다. 그래도 하지 않는 일은 그대로다:
+        투약은 서명된 의뢰서 없이 확정하지 않고(guard_change), 의뢰서에서 옮긴 투약 내용을 바꾸면 보류한다."""
+        ts, op = ev["ts"], ev.get("op", "update")
+        child, date, item, key = ev["child"], ev["date"], ev["item"], ev.get("key", "default")
+        cid = self.store.child_id(child)
+        before = next((r for r in self.store.read_ledger(child=cid, date=date, item=item) if r["key"] == key), None)
+        if op in ("update", "delete") and before is None:
+            return [Outcome(ev["id"], ts, SILENCE, "teacher_action_no_row", "선생님 수정에 해당하는 장부 줄 없음", cid, date, item)]
+        if op == "delete":
+            content, status, deadline = before["content"], "취소됨", before["deadline"]
+        else:
+            content = (ev.get("content") or (before or {}).get("content") or "").strip()
+            status = ev.get("status") or (before or {}).get("status") or "예정"
+            deadline = ev["deadline"] if "deadline" in ev else (before or {}).get("deadline")
+        if not content:
+            return [Outcome(ev["id"], ts, PENDING, "teacher_edit_invalid", "내용이 비어 있어 장부에 쓰지 않았어요", cid, date, item)]
+        code = why = None
+        if item == "투약" and status not in ("취소됨", "완료"):
+            changed = before is None or (content, deadline) != (before["content"], before["deadline"])
+            g = guard_change(self.store, child_id=cid, date=date, item=item, content=content, status=status,
+                             evidence_event_id=None)
+            if g.code:
+                content, status, code, why = g.content, g.status, g.code, g.reason
+            elif changed and before is not None:
+                # 서명된 의뢰서와 다른 약·용량·시각 → 선생님이 고쳐도 확정하지 않는다
+                status, code = "보류", "med_manual_change_held"
+                why = "투약 내용이 서명된 의뢰서와 달라져서 확정하지 않음 → 보류, 보호자에게 새 의뢰서 필요"
+        res = self.store.update_ledger(cid, date, item, content, status, key=key, deadline=deadline,
+                                       evidence_event_id=ev["id"], at=ts, source="teacher")
+        row = res["after"]
+        lb = label(self.store, row)
+        b = res["before"] or {}
+        details = {"source": "선생님 수동 수정", "op": op, "content": row["content"], "status": row["status"],
+                   "deadline": row["deadline"], "before": b.get("content"), "before_status": b.get("status"),
+                   "before_deadline": b.get("deadline")}
+        if res["result"] == "no_change":
+            return [Outcome(ev["id"], ts, SILENCE, "ledger_unchanged", f"선생님 수정이지만 바뀐 것 없음: {lb}",
+                            cid, date, item, res["ledger_id"], details)]
+        verb = {"add": "추가", "delete": "삭제(취소)"}.get(op, "수정")
+        change = (f"{row['content']} ({row['status']})" if not b else
+                  f"{b.get('content')} ({b.get('status')}) → {row['content']} ({row['status']})")
+        outs = [Outcome(ev["id"], ts, RECORD, f"teacher_manual_{'edit' if op == 'update' else op}",
+                        f"선생님 수동 {verb}: {lb} · {change}", cid, date, item, res["ledger_id"], details)]
+        if code:
+            outs.append(Outcome(ev["id"], ts, PENDING, code, f"{why}: {lb}", cid, date, item, res["ledger_id"], details))
         return outs
 
     def _draft_outcome(self, ev: dict, d: dict) -> Outcome:
