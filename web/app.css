@@ -315,6 +315,19 @@ details.trace[open] summary::before { content: "▾ "; }
   margin: 6px 0 8px; padding: 8px 10px; background: #fbfaf5; border-left: 3px solid var(--highlight);
   font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
+textarea.letter {
+  display: block; width: 100%; resize: none; overflow: hidden; border: 0; border-left: 3px solid var(--highlight); border-radius: 0;
+  font: inherit; font-size: 13.5px; line-height: 1.5; color: inherit; margin-bottom: 2px; cursor: text; transition: box-shadow .15s, background .15s;
+}
+textarea.letter:hover { background: #f7f5ec; }
+textarea.letter:focus { outline: none; background: #fff; border-left-color: var(--teal); box-shadow: 0 0 0 1.5px var(--teal), 0 0 0 4px rgba(15, 133, 119, .14); }
+.draft.edited textarea.letter { border-left-color: var(--teal); }
+.letter-hint { font-size: 11.5px; color: var(--pencil); margin: 0 0 8px; }
+.draft.edited .letter-hint::before { content: "고침 · "; color: var(--teal); font-weight: 600; }
+.edit-diff { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; color: var(--ink); white-space: pre-wrap; }
+.edit-diff .was { color: var(--ink-2); text-decoration: line-through; text-decoration-color: var(--pencil); }
+.edit-diff .arrow { color: var(--violet); line-height: 1; }
+.sent .fixed { color: var(--teal); font-weight: 600; }
 .draft-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .btn-approve { background: var(--teal); color: #fff; border: none; padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; }
 .btn-reject { background: #fff; color: var(--caution); border: 1px solid #f0c4c0; padding: 7px 12px; border-radius: 7px; cursor: pointer; }

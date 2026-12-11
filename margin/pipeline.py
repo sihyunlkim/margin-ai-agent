@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Protocol
 
 from . import handover, rules
-from .drafts import Drafter, NotApproved, Outbox
+from .drafts import BadDraftText, Drafter, NotApproved, Outbox
 from .guards import guard_change
 from .plain import teacher_text
 from . import tracing
@@ -442,10 +442,22 @@ class Pipeline:
         d = cands[-1]
         approve = ev["decision"] == "approve"
         if approve:
-            self.outbox.approve(d["id"], ts)
-            outs = [Outcome(ev["id"], ts, RECORD, "teacher_approved",
-                            f"선생님 승인: {d['recipient']}에게 {d['kind']} (초안 {d['id']})",
-                            d["child_id"], d["date"], None, d["ledger_id"], {"draft_id": d["id"]})]
+            try:
+                self.outbox.approve(d["id"], ts, ev.get("content"))
+            except BadDraftText as e:   # 선생님이 고친 문장이 검사에 걸림 → 승인하지 않고 그대로 대기
+                return [Outcome(ev["id"], ts, PENDING, "teacher_edit_blocked", str(e), d["child_id"], d["date"], None,
+                                d["ledger_id"], {"draft_id": d["id"], "edited": ev.get("content")})]
+            outs = []
+            after = self.store.draft(d["id"])
+            if after["edited_from"]:
+                outs.append(Outcome(ev["id"], ts, RECORD, "teacher_edited",
+                                    f"선생님이 고쳐서 승인: {d['recipient']}에게 {d['kind']}",
+                                    d["child_id"], d["date"], None, d["ledger_id"],
+                                    {"draft_id": d["id"], "original": after["edited_from"], "edited": after["content"]}))
+            outs.append(Outcome(ev["id"], ts, RECORD, "teacher_approved",
+                                f"선생님 승인: {d['recipient']}에게 {d['kind']} (초안 {d['id']})",
+                                d["child_id"], d["date"], None, d["ledger_id"], {"draft_id": d["id"]}))
+            d = after
         else:
             self.outbox.reject(d["id"], ts, ev.get("reason"))
             outs = [Outcome(ev["id"], ts, RECORD, "teacher_refused",

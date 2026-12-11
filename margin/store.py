@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, event_id TEXT, thread_id TEXT,
     recipient TEXT NOT NULL, child_id TEXT, date TEXT, kind TEXT NOT NULL, content TEXT NOT NULL,
     ledger_id INTEGER, apply_status TEXT, status TEXT NOT NULL DEFAULT '초안',
-    decided_at TEXT, decision_reason TEXT, refusal_key TEXT
+    decided_at TEXT, decision_reason TEXT, refusal_key TEXT, edited_from TEXT
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -371,7 +371,7 @@ class Store:
         return [dict(r) for r in self.conn.execute(q + " ORDER BY id", args)]
 
     def set_draft(self, draft_id: int, **fields) -> dict:
-        allowed = {"status", "thread_id", "decided_at", "decision_reason", "content"}
+        allowed = {"status", "thread_id", "decided_at", "decision_reason", "content", "edited_from"}
         if not set(fields) <= allowed:
             raise ValueError(f"초안에서 바꿀 수 없는 칸: {set(fields) - allowed}")
         sets = ", ".join(f"{k}=?" for k in fields)
