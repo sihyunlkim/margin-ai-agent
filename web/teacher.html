@@ -53,6 +53,14 @@
     </div>
     <div id="todayList"></div>
   </section>
+
+  <section class="tab" id="tab-days" hidden aria-labelledby="tDays">
+    <div class="large">
+      <h1 id="tDays">할 일</h1>
+      <p class="sub" id="daysSub"></p>
+    </div>
+    <div id="daysList"></div>
+  </section>
 </main>
 
 <nav class="tabbar" aria-label="탭">
@@ -63,6 +71,10 @@
   <button class="tabbtn" data-tab="today" aria-selected="false">
     <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="4.5" y="6" width="19" height="17.5" rx="4"/><path d="M4.5 11.5h19M9.5 3.8v4M18.5 3.8v4"/><path d="m10 17 2.6 2.4L18 14.6"/></svg>
     <span>오늘</span>
+  </button>
+  <button class="tabbtn" data-tab="days" aria-selected="false">
+    <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="7.5" cy="8" r="2.6"/><circle cx="7.5" cy="14.5" r="2.6"/><circle cx="7.5" cy="21" r="2.6"/><path d="M13 8h10M13 14.5h10M13 21h10"/></svg>
+    <span>할 일</span><em class="badge" id="daysBadge" hidden></em>
   </button>
 </nav>
 

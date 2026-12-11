@@ -252,3 +252,96 @@ def test_unchanged_text_is_a_plain_approval():
     d.decide(dr["id"], True, None, dr["content"] + "  ")
     assert d.store.draft(dr["id"])["edited_from"] is None
     assert "teacher_edited" not in [o["reason_code"] for o in d.log[-1]["outcomes"]]
+
+
+# ── 할 일 목록: 동그라미 체크와 선생님 수동 수정 ─────────────────
+def _row(d, lid):
+    return next(r for r in d.snapshot()["ledger"] if r["id"] == lid)
+
+
+def _codes(d, since):
+    return [o["reason_code"] for l in d.log[since:] for o in l["outcomes"]]
+
+
+def _find(d, child, date, item):
+    st = d.store
+    return next(r for r in d.snapshot()["ledger"]
+                if r["child_id"] == st.child_id(child) and r["date"] == date and r["item"] == item)
+
+
+def test_checking_a_med_marks_it_done_and_drafts_the_report():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14a")
+    seo = _find(d, "서아", "2026-12-14", "투약")
+    r = d.check(seo["id"])
+    assert _row(d, seo["id"])["status"] == "완료"
+    codes = _codes(d, r["from_seq"])
+    assert "teacher_marked_done" in codes and "awaiting_approval" in codes   # 체크 → 투약보고서 초안 (승인 대기)
+    with pytest.raises(ValueError):
+        d.check(seo["id"])   # 이미 끝난 일
+
+
+def test_checking_other_items_records_done():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14a")
+    food = _find(d, "도윤", "2026-12-14", "대체식")
+    r = d.check(food["id"])
+    assert _row(d, food["id"])["status"] == "완료"
+    assert _codes(d, r["from_seq"]) == ["teacher_marked_done"]
+    assert d.log[-1]["event"]["action"] == "mark_done"
+
+
+def test_future_items_cannot_be_checked_yet():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14a")
+    d.edit_row({"op": "add", "child": "도윤", "date": "2026-12-15", "item": "일반업무", "content": "낮잠 이불 챙기기"})
+    row = _find(d, "도윤", "2026-12-15", "일반업무")
+    with pytest.raises(ValueError, match="그날"):
+        d.check(row["id"])
+
+
+def test_teacher_manual_edit_is_recorded_with_before_and_after():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14a")
+    siu = _find(d, "시우", "2026-12-14", "하원")
+    r = d.edit_row({"op": "update", "ledger_id": siu["id"], "content": "아빠 인계", "time": "16:30"})
+    row = _row(d, siu["id"])
+    assert (row["content"], row["deadline"], row["source"]) == ("아빠 인계", "2026-12-14T16:30:00+09:00", "teacher")
+    o = next(o for l in d.log[r["from_seq"]:] for o in l["outcomes"] if o["reason_code"] == "teacher_manual_edit")
+    assert o["action"] == "record" and o["details"]["source"] == "선생님 수동 수정"
+    assert o["details"]["before"] == siu["content"] and o["details"]["content"] == "아빠 인계"
+    assert row["history"][-1]["result"] == "teacher_edited"
+
+
+def test_agent_does_not_overwrite_a_teacher_edit_and_asks_instead():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e19")                       # 12/15 07:50 (하윤 아빠 메시지 e20 직전)
+    d.edit_row({"op": "add", "child": "하윤", "date": "2026-12-15", "item": "하원", "content": "엄마 인계", "time": "16:00"})
+    row = _find(d, "하윤", "2026-12-15", "하원")
+    n = len(d.log)
+    d.step("scene", "e20")                       # 메시지: 하윤 할머니 인계
+    assert _row(d, row["id"])["content"] == "엄마 인계"   # 조용히 덮어쓰지 않음
+    o = next(o for l in d.log[n:] for o in l["outcomes"] if o["reason_code"] == "teacher_edit_conflict")
+    assert o["action"] == "alert" and "할머니" in o["details"]["proposed"]
+
+
+def test_manual_med_edit_cannot_bypass_the_signed_form_rule():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14a")
+    seo = _find(d, "서아", "2026-12-14", "투약")
+    r = d.edit_row({"op": "update", "ledger_id": seo["id"], "content": "해열시럽 3ml 13:00 (실온)"})
+    assert _row(d, seo["id"])["status"] == "보류"            # 의뢰서와 다른 용량 → 확정하지 않음
+    assert "med_manual_change_held" in _codes(d, r["from_seq"])
+    # 의뢰서 없는 아이에게 투약을 새로 넣어도 확정되지 않는다
+    r = d.edit_row({"op": "add", "child": "하연", "date": "2026-12-14", "item": "투약", "content": "해열제 3ml", "time": "15:00"})
+    assert _find(d, "하연", "2026-12-14", "투약")["status"] == "보류"
+    assert "med_unsigned_held" in _codes(d, r["from_seq"])
+
+
+def test_manual_delete_keeps_the_row_as_cancelled():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14a")
+    att = _find(d, "도윤", "2026-12-14", "출석")
+    r = d.edit_row({"op": "delete", "ledger_id": att["id"]})
+    assert _row(d, att["id"])["status"] == "취소됨"
+    assert "teacher_manual_delete" in _codes(d, r["from_seq"])

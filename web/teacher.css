@@ -223,10 +223,72 @@ body.framed .statusbar {
 .allergy-line { padding: 12px 16px; font-size: 15px; display: flex; flex-wrap: wrap; gap: 6px; }
 .allergy-line span { background: rgba(255, 59, 48, .1); color: #d70015; padding: 3px 9px; border-radius: 999px; font-size: 13.5px; }
 
+/* ── 할 일 (오늘·내일·모레, 미리 알림 앱처럼) ───────────── */
+.day { margin: 0 16px 14px; background: var(--card); border-radius: 12px; overflow: hidden; }
+.day-head { display: flex; align-items: baseline; justify-content: space-between; padding: 14px 16px 4px; }
+.day-head h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
+.day-head span { font-size: 13px; color: var(--label-2); }
+.day-head span b { color: var(--blue); font-weight: 600; }
+.rem { display: grid; grid-template-columns: 26px 1fr auto; gap: 12px; align-items: start; padding: 10px 16px 10px 14px; position: relative; }
+.rem + .rem::before { content: ""; position: absolute; top: 0; left: 52px; right: 0; height: .5px; background: var(--sep); }
+.circle {
+  display: block; flex: none;
+  width: 24px; height: 24px; margin-top: 1px; border-radius: 50%; border: 1.6px solid var(--ring, #c7c7cc); position: relative;
+  transition: background .18s, border-color .18s, transform .12s;
+}
+.circle:active { transform: scale(.88); }
+.circle.future { border-style: dotted; border-width: 2px; border-color: #c7c7cc; }
+.circle.on { background: var(--ring, var(--blue)); border-color: var(--ring, var(--blue)); }
+.circle.on::after {
+  content: ""; position: absolute; left: 7.5px; top: 3.5px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2.2px 2.2px 0; transform: rotate(45deg);
+}
+.circle.pop { animation: pop .35s var(--spring); }
+@keyframes pop { 0% { transform: scale(.7); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
+.circle.off { border-color: transparent; }
+.circle.off::after { content: ""; position: absolute; left: 5px; right: 5px; top: 10px; height: 1.6px; background: #c7c7cc; }
+.circle.blank { border-style: dotted; border-width: 2px; border-color: #d1d1d6; pointer-events: none; }
+.rem.med { --ring: var(--orange); } .rem.pick { --ring: var(--indigo); } .rem.att { --ring: var(--blue); }
+.rem.food { --ring: var(--green); } .rem.cls { --ring: var(--teal); }
+.rem-main { min-width: 0; }
+.rem-title { font-size: 17px; line-height: 1.3; }
+.rem-title .flag { margin-left: 6px; font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 6px; vertical-align: 2px; background: var(--fill); color: var(--label-2); }
+.rem-title .flag.hold { background: rgba(255, 149, 0, .15); color: #c93400; }
+.rem-title .flag.allergy { background: rgba(255, 59, 48, .1); color: #d70015; }
+.rem-sub { font-size: 14px; color: var(--label-2); line-height: 1.35; margin-top: 1px; overflow-wrap: anywhere; }
+.rem time { font-size: 15px; font-weight: 600; color: var(--ring, var(--label)); font-variant-numeric: tabular-nums; padding-top: 1px; }
+.rem time.late { color: var(--red); }
+.rem.done .rem-title, .rem.done time, .rem.cancel .rem-title, .rem.cancel time { color: var(--label-3); }
+.rem.cancel .rem-title b { text-decoration: line-through; }
+.rem.empty-row .rem-title { color: var(--label-3); }
+button.rem-main { display: block; width: 100%; text-align: left; padding: 0; color: inherit; font: inherit; }
+button.rem-main:active { opacity: .55; }
+.rem-title .flag.mine { background: rgba(0, 122, 255, .12); color: var(--blue); }
+.rem-add { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px 13px 14px; color: var(--blue); font-size: 16px; position: relative; }
+.rem-add::before { content: ""; position: absolute; top: 0; left: 52px; right: 0; height: .5px; background: var(--sep); }
+.rem-add .plus { width: 24px; height: 24px; border-radius: 50%; background: var(--blue); position: relative; flex: none; }
+.rem-add .plus::before, .rem-add .plus::after { content: ""; position: absolute; left: 50%; top: 50%; background: #fff; border-radius: 1px; transform: translate(-50%, -50%); }
+.rem-add .plus::before { width: 11px; height: 2.2px; } .rem-add .plus::after { width: 2.2px; height: 11px; }
+/* 세부사항 시트 (설정 앱의 표처럼) */
+.edit-sheet .group.form { margin: 0 16px 14px; }
+.form-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 6px 16px; position: relative; font-size: 16px; }
+.form-row + .form-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--sep); }
+.form-row b { font-weight: 400; color: var(--label-2); }
+.form-row.col { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 16px 12px; }
+.form-row select, .form-row input[type="time"] {
+  border: 0; background: var(--fill); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 16px; color: var(--label); -webkit-appearance: none; appearance: none; text-align: right;
+}
+.edit-sheet textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; font: inherit; font-size: 16px; line-height: 1.4; padding: 12px 16px; background: transparent; min-height: 64px; overflow: hidden; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--fill); border-radius: 9px; padding: 2px; }
+.seg button { height: 30px; border-radius: 7px; font-size: 13.5px; font-weight: 500; color: var(--label); transition: background .15s, box-shadow .15s; }
+.seg button[aria-checked="true"] { background: #fff; box-shadow: 0 3px 8px rgba(0, 0, 0, .12), 0 .5px 1px rgba(0, 0, 0, .1); font-weight: 600; }
+.form-note { margin: -6px 20px 14px; font-size: 13px; color: var(--label-2); line-height: 1.4; }
+.form-note.origin { color: var(--label-2); }
+.days-foot { margin: 0 20px 16px; font-size: 13px; color: var(--label-2); }
+
 /* ── 탭 바 ───────────────────────────────────────── */
 .tabbar {
   position: fixed; inset: auto 0 0; z-index: 20; height: calc(50px + var(--bottom)); padding-bottom: var(--bottom);
-  display: grid; grid-template-columns: 1fr 1fr;
+  display: grid; grid-template-columns: 1fr 1fr 1fr;
   background: rgba(249, 249, 249, .8); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
   box-shadow: 0 -.5px 0 var(--sep);
 }
@@ -317,3 +379,4 @@ body.framed .statusbar {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .hud svg path { stroke-dashoffset: 0; }
 }
+.edit-sheet .danger { background: var(--card); color: var(--red); font-weight: 400; height: 46px; border-radius: 12px; }

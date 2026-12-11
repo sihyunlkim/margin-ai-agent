@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS ledger (
     content TEXT NOT NULL, status TEXT NOT NULL, deadline TEXT,
     evidence_event_id TEXT, evidence_quote TEXT,
     created_at TEXT, updated_at TEXT,
+    source TEXT,                      -- 'teacher' = 선생님 수동 수정 (에이전트가 조용히 덮어쓰지 않는다)
     UNIQUE (child_id, date, item, key)
 );
 CREATE TABLE IF NOT EXISTS sent_snapshots (
@@ -228,8 +229,11 @@ class Store:
     def update_ledger(self, child: str, date: str, item: str, content: str, status: str, *,
                       key: str = "default", deadline: str | None = None,
                       evidence_event_id: str | None = None, evidence_quote: str | None = None,
-                      at: str | None = None) -> dict:
+                      at: str | None = None, source: str | None = None) -> dict:
         """장부 한 줄을 만들거나 고친다.
+
+        source: None = 메시지·에이전트, 'teacher' = 선생님 수동 수정, 'teacher_check'/'approved' = 선생님 체크·승인한 전송.
+        선생님이 직접 고친 줄('teacher')은 메시지·에이전트가 바꾸지 못한다 → teacher_conflict (줄은 그대로, 확인 요청).
 
         result:
           created            새 줄
@@ -250,6 +254,15 @@ class Store:
         before = self._row(child_id, date, item, key)
         if before is None:
             result = "created"
+        elif source is None and before.get("source") == "teacher" and \
+                (before["content"], before["status"], before["deadline"]) != (content, status, deadline):
+            return {"result": "teacher_conflict", "ledger_id": before["id"], "before": before, "after": before,
+                    "proposed": {"content": content, "status": status, "deadline": deadline}}
+        elif source == "teacher":
+            result = "teacher_edited" if (before["content"], before["status"], before["deadline"]) != \
+                (content, status, deadline) else "no_change"
+            if result == "no_change":
+                return {"result": "no_change", "ledger_id": before["id"], "before": before, "after": before}
         elif (before["content"], before["status"], before["deadline"]) == (content, status, deadline):
             return {"result": "no_change", "ledger_id": before["id"], "before": before, "after": before}
         elif before["status"] in SENT_LIKE and (content != before["content"] or status == "취소됨"):
@@ -264,15 +277,17 @@ class Store:
         if before is None:
             cur = self.conn.execute(
                 "INSERT INTO ledger (child_id,date,item,key,content,status,deadline,evidence_event_id,evidence_quote,"
-                "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (child_id, date, item, key, content, status, deadline, evidence_event_id, evidence_quote, at, at))
+                "created_at,updated_at,source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (child_id, date, item, key, content, status, deadline, evidence_event_id, evidence_quote, at, at,
+                 "teacher" if source == "teacher" else None))
             ledger_id = cur.lastrowid
         else:
             ledger_id = before["id"]
             self.conn.execute(
                 "UPDATE ledger SET content=?, status=?, deadline=?, evidence_event_id=COALESCE(?,evidence_event_id),"
-                " evidence_quote=COALESCE(?,evidence_quote), updated_at=? WHERE id=?",
-                (content, status, deadline, evidence_event_id, evidence_quote, at, ledger_id))
+                " evidence_quote=COALESCE(?,evidence_quote), updated_at=?,"
+                " source=CASE WHEN ?='teacher' THEN 'teacher' ELSE source END WHERE id=?",
+                (content, status, deadline, evidence_event_id, evidence_quote, at, source, ledger_id))
         after = dict(self.conn.execute("SELECT * FROM ledger WHERE id=?", (ledger_id,)).fetchone())
         self.conn.execute(
             "INSERT INTO ledger_history (ledger_id,at,event_id,result,before_json,after_json) VALUES (?,?,?,?,?,?)",
@@ -288,7 +303,7 @@ class Store:
         if row is None:
             return {"result": "not_found"}
         return self.update_ledger(row["child_id"], date, item, row["content"], status, key=key,
-                                  deadline=row["deadline"], at=at, evidence_event_id=event_id)
+                                  deadline=row["deadline"], at=at, evidence_event_id=event_id, source="teacher_check")
 
     def due_rows(self, now: str) -> list[dict]:
         """기한이 지났는데 끝나지 않은 줄."""

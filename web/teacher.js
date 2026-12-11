@@ -114,6 +114,11 @@ function cardFor(o, l) {
       c.bodyHTML = d.earlier ? `${hm(d.earlier.ts)} ${esc(d.earlier.from)} “${esc(d.earlier.quote)}”<br>${hm(d.later.ts)} ${esc(d.later.from)} “${esc(d.later.quote)}”` : esc(reason);
       c.chips.push(["red", "보호자께 직접 확인해 주세요"]);
       break;
+    case "teacher_edit_conflict":
+      Object.assign(c, { ico: "warn", ch: "!", title: `${kid} ${item} · 선생님이 고친 내용과 달라요`, cls: "conflict" });
+      c.bodyHTML = `선생님: <b>${esc(d.teacher)}</b><br>새 메시지: ${esc(d.proposed)}`;
+      c.chips.push(["red", "덮어쓰지 않았어요 · 할 일에서 확인해 주세요"]);
+      break;
     case "unknown_sender_mentions_child":
       Object.assign(c, { ico: "warn", ch: "?", title: `${kid} 하원 · 모르는 번호예요` });
       c.body = "보호자가 확인해 줄 때까지 아이를 보내지 않아요.";
@@ -215,6 +220,7 @@ function render() {
     <p class="group-foot">광고, 단톡방, 같은 내용 재전송, 인사처럼 장부가 바뀌지 않는 메시지예요. 넘긴 이유는 모두 기록해 둬요.</p>` : "";
 
   renderToday(today);
+  renderDays(today);
   if (!S.log.length) {
     $("#feed").innerHTML = `<div class="empty"><strong>아직 조용해요</strong>장부가 바뀌는 메시지가 오면 여기에 알려 드릴게요.<br>왼쪽 위 <b>데모</b>에서 하루를 재생해 보세요.</div>`;
   }
@@ -361,6 +367,148 @@ function renderToday(today) {
     (allergies.length ? `<div class="group-title"><b>알레르기 주의</b></div><div class="group"><div class="allergy-line">${allergies.map((c) => `<span>${esc(c.name)} · ${esc(c.allergies.join(", "))}</span>`).join("")}</div></div>` : "");
 }
 
+// ── 할 일: 오늘·내일·모레 (장부에서, 재생 시계 기준) ─────────
+const checking = new Set();   // 누르고 서버 답을 기다리는 줄 (바로 채워 보이게)
+function addDays(d, n) {
+  const [y, m, dd] = d.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10);
+}
+function remTime(r) {
+  if (r.deadline) return hm(r.deadline);
+  const m = r.content.match(/(\d{1,2}):(\d\d)/);
+  return m ? `${m[1].padStart(2, "0")}:${m[2]}` : "";
+}
+// 선생님이 고친 줄에 다른 말이 들어옴 (고친 뒤의 것만): 할 일 목록에 표시하고, 세부사항에서 무슨 말인지 보여 준다
+function conflictFor(r) {
+  if (r.source !== "teacher") return null;
+  let hit = null;
+  for (const l of S.log) for (const o of l.outcomes)
+    if (o.reason_code === "teacher_edit_conflict" && o.ledger_id === r.id && o.ts > (r.updated_at || "")) hit = { o, l };
+  return hit;
+}
+function remRow(r, day, today) {
+  const [cls] = ITEM_ICO[r.item] || ["cls"];
+  const absent = r.item === "출석" && /결석/.test(r.content);
+  const cancel = ["취소됨", "거절됨"].includes(r.status) || absent;
+  const done = r.status === "완료" || checking.has(r.id);
+  const future = day > today;
+  const tm = remTime(r);
+  const late = !done && !cancel && day === today && tm && tm < hm(S.clock);
+  const kidAllergy = (S.children.find((c) => c.id === r.child_id) || {}).allergies || [];
+  const title = r.child_id === "_class" ? `<b>${esc(r.key && r.key !== "default" && !r.key.startsWith("manual") ? r.key : "반 전체 " + r.item)}</b>` : `<b>${esc(kidName(r.child_id))} ${esc(r.item)}</b>`;
+  let flag = "";
+  const clash = conflictFor(r);
+  if (clash) flag = `<span class="flag allergy">말이 엇갈려요</span>`;
+  else if (absent) flag = `<span class="flag">결석</span>`;
+  else if (r.status === "보류") flag = `<span class="flag hold">확인 중</span>`;
+  else if (r.status === "취소됨") flag = `<span class="flag">취소</span>`;
+  else if (r.item === "대체식" && kidAllergy.length) flag = `<span class="flag allergy">${esc(kidAllergy.join("·"))} 알레르기</span>`;
+  const circle = cancel ? `<span class="circle off" aria-hidden="true"></span>`
+    : `<button class="circle${done ? " on" : ""}${future && !done ? " future" : ""}" data-check="${r.id}" data-day="${day}" ${done ? "disabled" : ""}
+         aria-label="${esc(kidName(r.child_id))} ${esc(r.item)} ${done ? "완료됨" : "완료로 체크"}"></button>`;
+  return `<div class="rem ${cls}${done ? " done" : ""}${cancel ? " cancel" : ""}" data-lid="${r.id}">${circle}
+    <button class="rem-main" data-row="${r.id}" aria-label="${esc(kidName(r.child_id))} ${esc(r.item)} 고치기"><div class="rem-title">${title}${flag}${r.source === "teacher" ? `<span class="flag mine">직접 고침</span>` : ""}</div><div class="rem-sub">${esc(r.content)}</div></button>
+    ${tm ? `<time class="${late ? "late" : ""}">${tm}</time>` : "<span></span>"}</div>`;
+}
+function renderDays(today) {
+  const LABEL = ["오늘", "내일", "모레"];
+  let open = 0;
+  $("#daysSub").textContent = `${dayLong(today)} · ${hm(S.clock)} 기준`;
+  $("#daysList").innerHTML = LABEL.map((label, i) => {
+    const day = addDays(today, i);
+    const rows = S.ledger.filter((r) => r.date === day)
+      .sort((a, b) => (remTime(a) || "99").localeCompare(remTime(b) || "99") || a.id - b.id);
+    const left = rows.filter((r) => !["완료", "취소됨", "거절됨"].includes(r.status) && !(r.item === "출석" && /결석/.test(r.content)) && !checking.has(r.id)).length;
+    if (i === 0) open = left;
+    const [, m, d] = day.split("-").map(Number);
+    return `<section class="day" aria-label="${label}">
+      <div class="day-head"><h2>${label}</h2><span>${m}월 ${d}일 ${DAYS[new Date(Date.UTC(+day.slice(0, 4), m - 1, d)).getUTCDay()]}${rows.length ? ` · 남은 일 <b>${left}</b>` : ""}</span></div>
+      ${rows.length ? rows.map((r) => remRow(r, day, today)).join("")
+        : `<div class="rem empty-row"><span class="circle blank"></span><div class="rem-main"><div class="rem-title">아직 할 일이 없어요</div></div><span></span></div>`}
+      <button class="rem-add" data-add="${day}"><span class="plus" aria-hidden="true"></span>새로운 할 일</button>
+    </section>`;
+  }).join("") + `<p class="days-foot">동그라미를 누르면 장부에 ‘완료’로 기록돼요. 줄을 누르면 직접 고칠 수 있고, 선생님이 고친 내용은 Margin이 덮어쓰지 않아요. 투약을 체크하면 투약보고서 초안이 만들어지고, 승인해야 보내져요. 내일·모레 일은 그날 체크할 수 있어요.</p>`;
+  const b = $("#daysBadge");
+  b.hidden = !open; b.textContent = open;
+}
+
+async function check(btn) {
+  const id = +btn.dataset.check;
+  if (btn.dataset.day > S.clock.slice(0, 10)) { hud("그날이 되면 체크할 수 있어요", "no"); return; }
+  checking.add(id);
+  btn.classList.add("on", "pop");
+  btn.closest(".rem").classList.add("done");
+  if (navigator.vibrate) navigator.vibrate(10);
+  const r = await act("/api/check", { ledger_id: id });
+  checking.delete(id);
+  render();
+  if (!r) return;
+  const row = S.ledger.find((x) => x.id === id);
+  if (row && row.status === "완료") hud(row.item === "투약" ? "완료 · 보고서 초안을 만들었어요" : "완료로 기록했어요");
+}
+
+// ── 할 일 직접 고치기 (선생님 수동 수정) ─────────────────
+const EDIT_STATUS = [["예정", "예정"], ["확인됨", "확정"], ["보류", "확인 중"], ["완료", "완료"], ["취소됨", "취소"]];
+function seg(name, opts, cur) {
+  return `<div class="seg" role="radiogroup" data-seg="${name}">${opts.map(([v, t]) =>
+    `<button type="button" role="radio" data-segv="${esc(v)}" aria-checked="${v === cur}">${esc(t)}</button>`).join("")}</div>`;
+}
+function rowSheet(id, day) {
+  const r = id ? S.ledger.find((x) => x.id === id) : null;
+  const today = S.clock.slice(0, 10);
+  const date = r ? r.date : day;
+  const statuses = r && !EDIT_STATUS.some(([v]) => v === r.status) ? [[r.status, r.status], ...EDIT_STATUS] : EDIT_STATUS;
+  const time = r ? (r.deadline ? hm(r.deadline) : "") : "";
+  const src = r && r.evidence_event_id ? S.log.find((l) => l.event.id === r.evidence_event_id) : null;
+  const clash = r && conflictFor(r);
+  const origin = r ? (clash ? `<b>말이 엇갈려요.</b> ${esc(clash.l.sender_name || "")} ${hm(clash.o.ts)}: “${esc(clash.o.details.quote || clash.l.text || "")}” → ${esc(clash.o.details.proposed)}. 맞으면 내용을 고쳐 주세요.`
+    : r.source === "teacher" ? "선생님이 직접 고친 줄이에요. Margin은 이 줄을 덮어쓰지 않고, 다른 말이 오면 선생님께 물어봐요."
+    : src && isMsg(src) ? `${esc(src.sender_name || src.event.sender)} ${hm(src.event.ts)}: “${esc((r.evidence_quote || src.text).slice(0, 80))}”` : "") : "";
+  const [, m, d] = date.split("-").map(Number);
+  const dayLabel = ["오늘", "내일", "모레"][Math.round((Date.parse(date) - Date.parse(today)) / 864e5)] || `${m}/${d}`;
+  openSheet(`<div class="sheet-head"><button class="nav-btn" data-close>취소</button><h2>${r ? "세부사항" : "새로운 할 일"}</h2><button class="nav-btn right" data-save-row="${r ? r.id : ""}" data-date="${date}">${r ? "완료" : "추가"}</button></div>
+    <div class="sheet-body edit-sheet">
+      <div class="group form">
+        ${r ? `<div class="form-row"><span>아이</span><b>${esc(kidName(r.child_id))}</b></div>
+               <div class="form-row"><span>항목</span><b>${esc(r.item)}</b></div>`
+            : `<label class="form-row"><span>아이</span><select id="fChild"><option value="">고르기</option><option value="_class">반 전체</option>${S.children.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select></label>
+               <label class="form-row"><span>항목</span><select id="fItem">${S.items.map((it) => `<option${it === "일반업무" ? " selected" : ""}>${esc(it)}</option>`).join("")}</select></label>`}
+        <div class="form-row"><span>날짜</span><b>${dayLabel} · ${m}월 ${d}일</b></div>
+      </div>
+      <div class="group form"><textarea id="fContent" rows="2" placeholder="예: 할머니 인계, 해열시럽 5ml (실온)">${esc(r ? r.content : "")}</textarea></div>
+      <div class="group form">
+        <label class="form-row"><span>시각</span><input type="time" id="fTime" value="${time}"></label>
+        <div class="form-row col"><span>상태</span>${seg("status", statuses, r ? r.status : "예정")}</div>
+      </div>
+      ${(r ? r.item : "") === "투약" || !r ? `<p class="form-note" id="medNote"${r ? "" : " hidden"}>투약은 서명된 투약의뢰서가 있어야 확정돼요. 약·용량·시각을 바꾸면 의뢰서와 달라져서 ‘확인 중’으로 남아요.</p>` : ""}
+      ${origin ? `<p class="form-note origin">${origin}</p>` : ""}
+      ${r ? `<button class="danger" data-delete-row="${r.id}">이 할 일 삭제</button>` : ""}
+    </div>`);
+  const ta = $("#fContent"); grow(ta);
+  if (!r) $("#fItem").addEventListener("change", (e) => { $("#medNote").hidden = e.target.value !== "투약"; });
+}
+
+async function saveRow(btn) {
+  const id = btn.dataset.saveRow ? +btn.dataset.saveRow : null;
+  const status = (document.querySelector('[data-seg="status"] [aria-checked="true"]') || {}).dataset?.segv;
+  const body = { op: id ? "update" : "add", content: $("#fContent").value.trim(), time: $("#fTime").value, status };
+  if (id) body.ledger_id = id;
+  else {
+    body.child = $("#fChild").value; body.item = $("#fItem").value; body.date = btn.dataset.date;
+    if (!body.child) { hud("아이를 골라 주세요", "no"); return; }
+  }
+  if (!body.content) { hud("내용을 적어 주세요", "no"); return; }
+  closeSheet();
+  await afterEdit(await act("/api/edit", body), id ? "고쳤어요" : "추가했어요");
+}
+
+async function afterEdit(r, okText) {
+  if (!r) return;
+  const outs = S.log.slice(r.from_seq ?? S.log.length).flatMap((l) => l.outcomes);
+  const held = outs.find((o) => o.action === "pending");
+  hud(held ? held.reason.split(":")[0].replace(/ →.*$/, "") : okText, held ? "no" : "ok");
+}
+
 // ── 배너·HUD·시트 ───────────────────────────────────
 function banner(c, more) {
   const b = $("#banner");
@@ -449,6 +597,15 @@ document.addEventListener("click", async (e) => {
     return setEdit(d.id, d.content.split(MED_NOTE)[0] + MED_NOTE + t.dataset.v);
   }
   if (t.dataset.revert) { edits.delete(+t.dataset.revert); document.activeElement.blur(); return renderDecisions(); }
+  if (t.dataset.check) return check(t);
+  if (t.dataset.row) return rowSheet(+t.dataset.row);
+  if (t.dataset.add) return rowSheet(null, t.dataset.add);
+  if (t.dataset.segv !== undefined) {
+    t.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", b === t ? "true" : "false"));
+    return;
+  }
+  if (t.dataset.saveRow !== undefined) return saveRow(t);
+  if (t.dataset.deleteRow) { closeSheet(); return afterEdit(await act("/api/edit", { op: "delete", ledger_id: +t.dataset.deleteRow }), "삭제했어요 (취소로 남겨 둬요)"); }
   if (t.dataset.approve) return approve(+t.dataset.approve);
   if (t.dataset.reject) return rejectSheet(+t.dataset.reject);
   if (t.dataset.reason) {
@@ -495,9 +652,8 @@ async function approve(id) {
 
 function switchTab(name) {
   document.querySelectorAll(".tabbtn").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name ? "true" : "false"));
-  $("#tab-alerts").hidden = name !== "alerts";
-  $("#tab-today").hidden = name !== "today";
-  $("#navTitle").textContent = name === "alerts" ? "알림" : "오늘";
+  for (const t of ["alerts", "today", "days"]) $(`#tab-${t}`).hidden = name !== t;
+  $("#navTitle").textContent = { alerts: "알림", today: "오늘", days: "할 일" }[name];
   $("#scroller").scrollTop = 0;
 }
 

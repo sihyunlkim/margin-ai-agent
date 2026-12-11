@@ -188,7 +188,8 @@ def make_agent_tools(store: Store, session: Session, interpreter: MessageInterpr
         """장부 한 줄을 고친다. 근거 인용은 원문에 글자 그대로 있어야 한다.
         result: created | updated | no_change(= 침묵) | reconfirm_required(이미 상대에게 확정·전송된 일이 바뀜 → 보류).
         cascade=true는 연쇄 반영(why에 이유). 쓰기 직전에 코드 가드가 투약·알레르기 규칙을 강제하며,
-        가드가 바꾸면 결과의 guard에 이유 코드가 온다."""
+        가드가 바꾸면 결과의 guard에 이유 코드가 온다. result=teacher_conflict면 선생님이 직접 고친 줄이라
+        바꾸지 않았다는 뜻이다 (코드가 선생님께 확인 요청을 남긴다). 다시 쓰려 하지 말 것."""
         ev = session.event
         if item not in ITEMS or status not in STATUSES:
             return _j({"result": "error", "error": f"item은 {ITEMS}, status는 {STATUSES} 중 하나"})

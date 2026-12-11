@@ -15,6 +15,7 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import sys
 import threading
 import time
@@ -27,6 +28,7 @@ from pathlib import Path
 from langchain_core.callbacks import BaseCallbackHandler
 
 from margin import Store, models, tracing
+from margin.store import STATUSES
 from replay import DATA, load_events, make_pipeline, parse_inject
 
 ROOT = Path(__file__).parent
@@ -70,7 +72,7 @@ def rules_text(ev: dict) -> str:
     if ev["type"] == "med_form":
         from margin import rules
         return rules.render_med_form(ev["form"])
-    return {"teacher_decision": "선생님 결정", "teacher_action": "선생님 체크", "tick": "시각 확인",
+    return {"teacher_decision": "선생님 결정", "teacher_action": "선생님 체크", "teacher_edit": "선생님 수동 수정", "tick": "시각 확인",
             "connect": "연결"}.get(ev["type"], ev["type"])
 
 
@@ -365,6 +367,65 @@ class Demo:
             self._process(ev, origin="teacher")
             return {"from_seq": first_seq}
 
+    def check(self, ledger_id: int) -> dict:
+        """할 일 목록의 동그라미 체크 = 선생님이 그 일을 했다는 기록 (대본의 투약·하원 체크와 같은 길)."""
+        with self.lock:
+            r = self.store.ledger_row(ledger_id)
+            if not r:
+                raise ValueError("장부에 없는 줄입니다")
+            if r["status"] in DONE_STATUSES:
+                raise ValueError("이미 끝났거나 취소된 일이에요")
+            if r["date"] > self.clock[:10]:
+                raise ValueError("그날이 되면 체크할 수 있어요")
+            self.n += 1
+            child = r["child_id"] if r["child_id"] == "_class" else self.store.child(r["child_id"])["name"]
+            action = {"투약": "med_check", "하원": "pickup_done"}.get(r["item"], "mark_done")
+            ev = {"id": f"web{self.n}", "ts": self.clock, "type": "teacher_action", "action": action,
+                  "child": child, "date": r["date"], "key": r["key"], "by": "선생님 (할 일 목록)"}
+            if action == "mark_done":
+                ev["item"] = r["item"]
+            first_seq = len(self.log)
+            self._process(ev, origin="teacher")
+            return {"from_seq": first_seq}
+
+    def edit_row(self, body: dict) -> dict:
+        """선생님 수동 수정: 할 일 목록에서 줄 고치기(update)·추가(add)·삭제(delete = 취소로 남김)."""
+        with self.lock:
+            op = body.get("op", "update")
+            if op not in ("update", "add", "delete"):
+                raise ValueError("op는 update·add·delete 중 하나")
+            st = self.store
+            if op == "add":
+                child, date, item = body.get("child") or "", body.get("date") or "", body.get("item") or ""
+                if item not in ITEMS:
+                    raise ValueError("항목을 골라 주세요")
+                cid = st.child_id(child) if child == "_class" or st.child(child) else None
+                if not cid:
+                    raise ValueError("아이를 골라 주세요")
+                keys = {r["key"] for r in st.read_ledger(child=cid, date=date, item=item)}
+                key = "default" if "default" not in keys else next(f"manual{i}" for i in range(1, 999) if f"manual{i}" not in keys)
+            else:
+                r = st.ledger_row(int(body.get("ledger_id") or 0))
+                if not r:
+                    raise ValueError("장부에 없는 줄입니다")
+                cid, date, item, key = r["child_id"], r["date"], r["item"], r["key"]
+            if op != "delete" and not (body.get("content") or "").strip():
+                raise ValueError("내용을 적어 주세요")
+            if body.get("status") and body["status"] not in STATUSES:
+                raise ValueError("알 수 없는 상태")
+            self.n += 1
+            ev = {"id": f"web{self.n}", "ts": self.clock, "type": "teacher_edit", "op": op,
+                  "child": cid, "date": date, "item": item, "key": key}
+            for k in ("content", "status"):
+                if body.get(k):
+                    ev[k] = body[k].strip()
+            if "time" in body:   # "HH:MM" 또는 빈 값(시각 없음)
+                t = (body.get("time") or "").strip()
+                ev["deadline"] = f"{date}T{t}:00+09:00" if re.fullmatch(r"\d{2}:\d{2}", t) else None
+            first_seq = len(self.log)
+            self._process(ev, origin="teacher")
+            return {"from_seq": first_seq}
+
     def inject(self, sender: str, text: str, at: str | None) -> dict:
         with self.lock:
             self.n += 1
@@ -426,6 +487,8 @@ def _meeting_badge(st, clock: str) -> dict | None:
     return None
 
 
+DONE_STATUSES = ("완료", "취소됨", "거절됨")
+
 # 화면 주소: / 공책(에이전트의 속) · /teacher 선생님 폰 (홈 화면에 추가 가능) · /split 영상용 나란히 보기
 PAGES = {"/teacher": "/teacher.html", "/teacher/": "/teacher.html", "/split": "/split.html", "/split/": "/split.html"}
 
@@ -481,13 +544,18 @@ def make_handler(demo: Demo):
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}")
             label = {"/api/step": "판단하는 중", "/api/decide": "선생님 결정을 반영하는 중",
-                     "/api/inject": "끼워 넣은 메시지를 판단하는 중"}.get(path)
+                     "/api/inject": "끼워 넣은 메시지를 판단하는 중",
+                     "/api/check": "할 일을 체크하는 중", "/api/edit": "장부를 고치는 중"}.get(path)
             try:
                 if path == "/api/step":
                     return self._job(lambda: demo.step(body.get("mode", "one"), body.get("until")), label)
                 elif path == "/api/decide":
                     return self._job(lambda: demo.decide(int(body["draft_id"]), body.get("decision") == "approve",
                                                          body.get("reason"), body.get("content")), label)
+                elif path == "/api/edit":
+                    return self._job(lambda: demo.edit_row(body), label)
+                elif path == "/api/check":
+                    return self._job(lambda: demo.check(int(body["ledger_id"])), label)
                 elif path == "/api/inject":
                     if not body.get("sender") or not body.get("text"):
                         return self._json({"error": "보낸 사람과 내용을 모두 적어 주세요"}, 400)

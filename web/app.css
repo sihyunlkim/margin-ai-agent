@@ -418,3 +418,4 @@ body.thinking .scene, body.thinking .controls .btn { cursor: progress; }
 .change .was { color: var(--ink-2); text-decoration: line-through; text-decoration-color: var(--pencil); }
 .lg.conflict::before { background: #fff; border: 2px solid var(--caution); }
 .thinking-entry .step.thought.in-sub .ico, .subagent .step.thought .ico { background: transparent; color: var(--violet); }
+.content .mine { font-size: 11px; font-weight: 600; color: var(--teal); background: var(--teal-soft); border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; }
