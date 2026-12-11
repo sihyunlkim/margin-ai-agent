@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from . import rules
+from . import handover, rules
 from .drafts import Drafter, NotApproved, Outbox
 from .guards import guard_change
 from .plain import teacher_text
@@ -218,6 +218,7 @@ class Pipeline:
 
         if self.connected:
             outs += self._check_overdue(ev)
+            outs = self._handover(ev, outs)
         if not outs:
             if ev["type"] == "tick":
                 outs = [Outcome(ev["id"], ts, SILENCE, "tick_nothing_due", "시각 경과: 기한이 지난 미완료 항목 없음")]
@@ -348,7 +349,8 @@ class Pipeline:
         if res["result"] == "not_found":
             return [Outcome(ev["id"], ts, SILENCE, "teacher_action_no_row",
                             f"선생님 기록({ev['action']})에 해당하는 장부 줄 없음", item=item)]
-        outs = [Outcome(ev["id"], ts, RECORD, "teacher_marked_done", f"선생님 기록: {child} {item} 완료",
+        who = f"{ev['by']} 기록" if ev.get("by") else "선생님 기록"
+        outs = [Outcome(ev["id"], ts, RECORD, "teacher_marked_done", f"{who}: {child} {item} 완료",
                         res["after"]["child_id"], date, item, res["ledger_id"])]
         if item == "투약" and self.connected:
             # 체크 = 투약 완료 기록 → 투약보고서 초안 (고정 양식, LLM 없음) → 선생님 승인 후 전송
@@ -417,6 +419,53 @@ class Pipeline:
                                 row["child_id"], row["date"], row["item"], row["id"],
                                 {"content": row["content"], "deadline": row["deadline"]}))
         return outs
+
+    # ------------------------------------------------------------------ 교사회의 인수인계 (margin.handover)
+    def _handover(self, ev: dict, outs: list[Outcome]) -> list[Outcome]:
+        """원장님 공지 한 줄(반 전체 일반업무 '교사회의')로 메모 초안, 회의 중 알림 담당, 복귀 요약이 바뀐다. LLM 없음."""
+        ts, st = ev["ts"], self.store
+        for o in outs:   # 공지가 장부에 들어온 순간: 무엇을 해 둘지 한 줄 덧붙인다
+            if o.action == ALERT and o.child_id == CLASS_CHILD and o.item == "일반업무" and o.ledger_id:
+                for m in handover.meetings(st, o.date):
+                    if m.ledger_id == o.ledger_id:
+                        o.reason += (f" · {m.date[5:7]}/{m.date[8:10]} {handover.minus(m.start, handover.LEAD_MIN)[11:16]}에 "
+                                     f"{m.short}께 드릴 인수인계 메모 초안을 만들어 둘게요")
+
+        m = handover.meeting_at(st, ts)
+        if m:   # 회의 중: 급한 알림은 대신 봐 주시는 선생님 담당, 나머지는 끝나고 모아서
+            for o in outs:
+                if o.action != ALERT:
+                    continue
+                original = o.reason
+                if handover.is_urgent(o):
+                    o.reason = f"{m.short}께 바로 알림 (교사회의 중) · {original}"
+                    o.details = {**(o.details or {}), "handover": {"to": m.covering, "urgent": True, "original": original}}
+                else:
+                    o.reason = f"교사회의 중이라 {m.end[11:16]} 복귀 요약에 모아 드림 · {original}"
+                    o.details = {**(o.details or {}), "handover": {"deferred": True, "original": original}}
+
+        extra: list[Outcome] = []
+        for m in handover.meetings(st, ts[:10]):
+            drafted = [d for d in st.drafts() if d["kind"] == handover.MEMO_KIND and d["ledger_id"] == m.ledger_id]
+            if handover.minus(m.start, handover.LEAD_MIN) <= ts < m.end and not drafted:
+                d = self.drafter.draft(recipient=m.covering, kind=handover.MEMO_KIND, facts=handover.memo(st, m),
+                                       ledger_id=m.ledger_id, event_id=ev["id"], at=ts)
+                if d["result"] == "drafted":
+                    dr = d["draft"]
+                    extra.append(Outcome(ev["id"], ts, ALERT, "handover_memo_drafted",
+                                         f"인수인계 메모 초안 ({m.span} 교사회의, {m.short}께): {handover.memo_counts(st, m)} "
+                                         f"→ 선생님이 승인하면 보내요", CLASS_CHILD, m.date, "일반업무", m.ledger_id,
+                                         {"draft_id": dr["id"], "memo": dr["content"], "to": m.covering}))
+                else:
+                    extra.append(draft_outcome(ev, d))
+            done = any(x["ledger_id"] == m.ledger_id for x in st.decisions(reason_code="handover_return"))
+            if ts >= m.end and not done:
+                head, secs = handover.return_summary(st, m)
+                lines = [(k, [teacher_text(x, st) for x in v]) for k, v in secs]
+                extra.append(Outcome(ev["id"], ts, ALERT, "handover_return",
+                                     f"{head}\n{handover.render(lines)}", CLASS_CHILD, m.date, "일반업무",
+                                     m.ledger_id, {"head": head, "sections": lines}))
+        return outs + extra
 
     def _label(self, row: dict) -> str:
         return label(self.store, row)

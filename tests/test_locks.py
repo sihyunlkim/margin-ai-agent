@@ -44,7 +44,7 @@ def test_replay_matches_golden(full_replay):
 def test_replay_counts(full_replay):
     _, outs, _ = full_replay
     counts = {a: sum(o.action == a for o in outs) for a in ("alert", "silence", "record", "baseline")}
-    assert counts == {"alert": 31, "silence": 19, "record": 18, "baseline": 4}
+    assert counts == {"alert": 38, "silence": 19, "record": 24, "baseline": 4}
 
 
 def test_every_silence_kind_is_kept(full_replay):

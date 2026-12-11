@@ -12,7 +12,8 @@ from typing import Callable, Protocol
 from .plain import teacher_text
 from .store import Store
 
-KINDS = ("투약보고서", "조리실_취소", "조리실_재준비", "의뢰서_요청", "원재료_확인", "안내")
+KINDS = ("투약보고서", "조리실_취소", "조리실_재준비", "의뢰서_요청", "원재료_확인", "안내", "인수인계")
+FIXED_KINDS = ("투약보고서", "인수인계")   # LLM 없이 코드가 쓴 문장 그대로
 
 MED_REPORT_TEMPLATE = ("[투약보고서] {date} {child} · 약: {medicine} · 용량: {dose} · 의뢰 시각: {time} · "
                        "투약 시각: {given_at} · 보관: {storage} · 특이사항: {note}")
@@ -110,7 +111,9 @@ class Drafter:
         for d in self.store.drafts(status="초안", refusal_key=key):
             return {"result": "already_drafted", "draft": d}
 
-        if kind != "투약보고서":
+        if kind == "인수인계":
+            content = teacher_text(facts, self.store)   # margin.handover가 장부로 만든 고정 양식
+        elif kind != "투약보고서":
             name = self.store.child(child_id)["name"] if child_id and child_id != "_class" else "반 전체"
             if self.writer is not None:
                 content = self.writer(kind=kind, recipient=recipient, facts=facts)
