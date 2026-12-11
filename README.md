@@ -39,6 +39,28 @@ LangChain KR Deep Agents 해커톤 제출작. **모든 데이터는 합성 데�
 | 리플레이 CLI | `replay.py` |
 | 기준 정보 / 이벤트 / 해석 녹화본 | `data/reference.json`, `data/events.jsonl`, `data/interpretations.json` |
 
+### 웹 데모 (권장)
+
+```bash
+pip install -e ".[dev]"
+python web.py --open             # http://127.0.0.1:8000 · 오프라인 정책 모델, API 키 불필요
+python web.py --agent live       # Claude로 실제 판단 (ANTHROPIC_API_KEY 필요, LangSmith 환경 변수도 그대로 동작)
+python web.py --decisions manual # 대본 속 선생님 결정 대신 화면에서 직접 승인·거절
+```
+
+CLI 로그와 같은 파이프라인·에이전트·장부 코드를 그대로 쓴다 (추가 의존성 없음, 표준 라이브러리 `http.server`). 화면에서 보이는 것:
+
+| 영역 | 내용 |
+| --- | --- |
+| 들어온 메시지와 판단 | 왼쪽은 채널별 메시지(카톡·문자·키즈노트·통화), 붉은 여백선 오른쪽은 Margin의 판단. 알림은 형광펜, 침묵은 연필색으로 이유와 함께, 연쇄는 보라색 ↳. 메시지마다 거쳐 간 단계(관계자 → 중복 → 에이전트)를 칩으로 표시 |
+| 에이전트가 한 일 | 이벤트별 도구 호출 순서 (계획 → 해석 → 장부 반영 → 초안). 번복이면 **정정 분석가(서브에이전트)** 의 읽기 과정과 권고(취소·되살림·재확인)를 보라색 상자로 |
+| 아이별 장부 | 날짜별 장부. 방금 바뀐 줄이 깜빡이고, 판단 메모에 마우스를 올리면 해당 줄이 표시된다. 줄을 누르면 변경 이력 |
+| 승인 대기 | 초안을 **승인하고 보내기 / 거절(사유)**. 한 번 직접 누르면 대본 속 결정은 건너뛴다. 거절한 건은 다시 묻지 않는다 |
+| 메시지 끼워 넣기 | `--inject`와 같다. 보낸 사람·내용·시각. 오프라인에서는 코드 규칙(관계자 아님, 모르는 번호의 아이 언급, 중복)만 판단되고 새 문장 해석은 live가 필요 |
+| 장면으로 가기 | 아침 요약, 같은 소식 다른 채널, 결석 번복 연쇄, 모르는 번호 하원, 서명 없는 의뢰서, 다시 묻지 않기, 원재료 모르는 간식 |
+
+키보드 → 로 한 걸음씩, `자동 재생`으로 흘려 볼 수 있다. 화면 파일은 `web/` (index.html, app.css, app.js), 테스트는 `tests/test_web.py`.
+
 ### 실행
 
 ```bash
@@ -56,7 +78,7 @@ export LANGSMITH_TRACING=true LANGSMITH_API_KEY=... LANGSMITH_PROJECT=margin   #
 python replay.py --agent live
 python replay.py --agent live --inject "010-0000-1104: 오늘 도윤이 할머니가 데리러 가요" --at 2026-12-14T10:30
 
-python -m pytest                 # 66개, API 키 없이 돈다. live 3개는 키가 있을 때만
+python -m pytest                 # 76개, API 키 없이 돈다. live 3개는 키가 있을 때만
 python -m pytest -m live         # 실제 Claude 테스트만
 ```
 

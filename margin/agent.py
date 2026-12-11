@@ -341,13 +341,15 @@ class AgentRunner:
         self.graph = build_agent(store, self.session, main_model=main_model, analyst_model=analyst_model,
                                  interpreter=interpreter, drafter=self.drafter, outbox=self.outbox)
         self.pending: dict[str, list[int]] = {}   # thread → 승인 대기 초안 id (interrupt 순서대로)
+        self.callbacks: list = []   # 추가 콜백 (웹 데모가 도구 호출 과정을 화면에 그릴 때 쓴다)
 
     def _config(self, thread: str, ev: dict) -> dict:
         # max_concurrency=1: 병렬 도구 호출도 순서대로 실행 → 장부 쓰기와 결정 기록 순서가 재현 가능
         return {"configurable": {"thread_id": thread}, "recursion_limit": self.recursion_limit, "max_concurrency": 1,
                 "run_name": f"margin-agent:{ev['id']}", "tags": ["margin", "agent", ev["type"]],
                 "metadata": {"event_id": ev["id"], "thread": thread, "ts": ev["ts"],
-                             "sender": self.session.sender}}
+                             "sender": self.session.sender},
+                **({"callbacks": list(self.callbacks)} if self.callbacks else {})}
 
     def _prompt(self, ev: dict, contact: dict) -> str:
         child = self.store.child(contact["child_id"]) if contact.get("child_id") else None
