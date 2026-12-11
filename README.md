@@ -82,7 +82,7 @@ export LANGSMITH_TRACING=true LANGSMITH_API_KEY=... LANGSMITH_PROJECT=margin   #
 python replay.py --agent live
 python replay.py --agent live --inject "010-0000-1104: 오늘 도윤이 할머니가 데리러 가요" --at 2026-12-14T10:30
 
-python -m pytest                 # 102개, API 키 없이 돈다. live 3개는 키가 있을 때만
+python -m pytest                 # 105개, API 키 없이 돈다. live 3개는 키가 있을 때만
 python -m pytest -m live         # 실제 Claude 테스트만 (MARGIN_MODELS=opus 로 전부 Opus 배치도)
 python bench.py                  # live 지연 측정 + 오프라인 기준과 결정 비교 (도윤 장면까지)
 python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비교)
@@ -113,6 +113,9 @@ python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비�
 
 **빠른 모델이 절차를 건너뛰어도 연쇄는 빠지지 않는다.** 출석 줄이 실제로 바뀌었는데 메인 에이전트가 정정 분석가를 부르지 않고 끝내면,
 코드가 같은 실행에 "4단계부터 이어서 하라"를 한 번 더 넣는다 (`AgentRunner._missed_cascade`, 테스트 `test_missed_correction_analyst_is_called_by_code`).
+해석된 변경을 메인 에이전트가 장부에 반영하지 않고 끝내도(또는 해석조차 안 하고 끝내도) 코드가 같은 `update_ledger`로 반영한다
+(`AgentRunner._apply_missed_changes`). live에서 조리실의 "네, 도윤이 토마토리조또 다시 준비할게요."(e10b)를 Sonnet이 침묵으로 끝낸 적이 있어 넣었다.
+반영 여부(바뀜/그대로=침묵/보류)는 원래부터 장부와 가드가 정한다. 테스트 `test_kitchen_reply_updates_held_item_even_if_model_stops_early`.
 '하지 않는 일'은 원래부터 모델과 무관하게 코드 가드가 지킨다.
 
 **코드로 먼저 거르기.** 이미 장부에 '결석'인 아이에 대해 같은 보호자가 다시 보낸 결석 연락(다른 채널 포함)은 에이전트를 깨우지 않고

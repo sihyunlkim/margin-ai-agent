@@ -298,12 +298,12 @@ def _send_description(store: Store):
 
 
 def build_agent(store: Store, session: Session, *, main_model, analyst_model, interpreter: MessageInterpreter,
-                drafter: Drafter, outbox: Outbox, checkpointer=None):
+                drafter: Drafter, outbox: Outbox, checkpointer=None, tools: dict[str, Any] | None = None):
     from deepagents import create_deep_agent
     from langchain.agents.middleware import TodoListMiddleware
     from langgraph.checkpoint.memory import InMemorySaver
 
-    tools = make_agent_tools(store, session, interpreter, drafter, outbox)
+    tools = tools or make_agent_tools(store, session, interpreter, drafter, outbox)
     for m in {id(main_model): main_model, id(analyst_model): analyst_model}.values():
         _disable_default_subagent(m)
     return create_deep_agent(
@@ -347,8 +347,9 @@ class AgentRunner:
         self.drafter = Drafter(store, writer)
         self.outbox = Outbox(store)
         self.recursion_limit = recursion_limit
+        self.tools = make_agent_tools(store, self.session, interpreter, self.drafter, self.outbox)
         self.graph = build_agent(store, self.session, main_model=main_model, analyst_model=analyst_model,
-                                 interpreter=interpreter, drafter=self.drafter, outbox=self.outbox)
+                                 interpreter=interpreter, drafter=self.drafter, outbox=self.outbox, tools=self.tools)
         self.pending: dict[str, list[int]] = {}   # thread → 승인 대기 초안 id (interrupt 순서대로)
         self.callbacks: list = []   # 추가 콜백 (웹 데모가 도구 호출 과정을 화면에 그릴 때 쓴다)
 
@@ -373,6 +374,8 @@ class AgentRunner:
         self.session.begin(ev, contact)
         result = self.graph.invoke({"messages": [HumanMessage(self._prompt(ev, contact))]},
                                    self._config(ev["id"], ev))
+        if not result.get("__interrupt__"):
+            self._apply_missed_changes(ev)
         missed = self._missed_cascade(result)
         if missed:   # 출석이 바뀌었는데 정정 분석가를 부르지 않고 끝냄 → 같은 thread에서 한 번 더 시킨다
             result = self.graph.invoke({"messages": [HumanMessage(self._cascade_nudge(ev, missed))]},
@@ -387,6 +390,31 @@ class AgentRunner:
                 outs = [Outcome(ev["id"], ev["ts"], SILENCE, "agent_no_action",
                                 f"에이전트 판단: 장부 변화 없음 · {str(final)[:120]}")]
         return outs
+
+    def _apply_missed_changes(self, ev: dict) -> None:
+        """반영 안전망 (모델과 무관하게 코드가 확인한다).
+        해석된 변경을 메인 모델이 update_ledger로 반영하지 않고 끝냈으면 코드가 같은 도구로 반영한다.
+        반영 여부(바뀜/그대로=침묵/보류)는 원래부터 코드(장부·가드)가 정하므로, 모델이 건너뛸 이유가 없는 단계다.
+        예: 조리실의 "네, 도윤이 토마토리조또 다시 준비할게요."를 빠른 모델이 침묵으로 끝낸 경우 (live e10b)."""
+        s = self.session
+        if s.interpreted is None and not any(o.reason_code == "needs_interpretation" for o in s.outcomes):
+            self.tools["interpret_message"](ev["id"])   # 해석조차 안 하고 끝낸 경우
+        done = {(o.child_id, o.item) for o in s.outcomes if o.item and not o.details.get("cascade")}
+        for c in s.interpreted or []:
+            try:
+                cid = self.store.child_id(c["child"])
+            except KeyError:
+                continue
+            if (cid, c["item"]) in done:
+                continue
+            n = len(s.outcomes)
+            self.tools["update_ledger"](
+                child=c["child"], date=c["date"], item=c["item"], content=c["content"],
+                status=c.get("status", "예정"), evidence_event_id=ev["id"], evidence_quote=c.get("quote", ""),
+                key=c.get("key", "default"), deadline=c.get("deadline"))
+            for o in s.outcomes[n:]:
+                o.details = {**(o.details or {}), "applied_by": "code_safety_net"}
+            done.add((cid, c["item"]))
 
     def _missed_cascade(self, result: dict) -> Outcome | None:
         """연쇄 분석 안전망 (모델과 무관하게 코드가 확인한다).
