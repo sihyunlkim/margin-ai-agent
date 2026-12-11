@@ -157,7 +157,8 @@ def minus(ts: str, minutes: int) -> str:
 
 
 def is_urgent(o) -> bool:
-    return o.reason_code in URGENT_CODES or (o.item in URGENT_ITEMS and o.reason_code != "awaiting_approval")
+    return (o.reason_code in URGENT_CODES or (o.item in URGENT_ITEMS and o.reason_code != "awaiting_approval")
+            or (o.reason_code == "awaiting_approval" and (o.details or {}).get("kind") == "하원_확인"))   # 문 앞에 누가 기다림
 
 
 def return_summary(store: Store, m: Meeting) -> tuple[str, list[tuple[str, list[str]]]]:

@@ -60,6 +60,12 @@ class RecordedInterpreter:
         return self.mapping.get(event["id"])
 
 
+def _obj(name: str) -> str:
+    """아이 이름 뒤 목적격: 예준 → 예준이를, 지우 → 지우를."""
+    from .drafts import _josa
+    return _josa(name, ("이를", "를"))
+
+
 def _kdate(ts: str) -> str:
     return ts[:10]
 
@@ -166,7 +172,7 @@ def draft_outcome(ev: dict, d: dict) -> Outcome:
     dr = d["draft"]
     return Outcome(ev["id"], ts, ALERT, "awaiting_approval",
                    f"승인 대기: {dr['recipient']}에게 보낼 {dr['kind']} 초안 — {dr['content']}",
-                   dr["child_id"], dr["date"], None, dr["ledger_id"], {"draft_id": dr["id"]})
+                   dr["child_id"], dr["date"], None, dr["ledger_id"], {"draft_id": dr["id"], "kind": dr["kind"]})
 
 
 class Pipeline:
@@ -275,9 +281,11 @@ class Pipeline:
                     "보류", key=f"unverified:{ev.get('sender')}", evidence_event_id=ev["id"],
                     evidence_quote=kid["name"], at=ts)
                 outs.append(Outcome(ev["id"], ts, mode, "unknown_sender_mentions_child",
-                                    f"모르는 발신자가 우리 반 {kid['name']} 이름을 언급 → 보호자 확인 필요",
+                                    f"모르는 발신자가 우리 반 {kid['name']} 이름을 언급 → 하원 보류, 보호자 확인 필요",
                                     kid["id"], _kdate(ts), "하원", res["ledger_id"],
                                     {"sender": ev.get("sender"), "quote": text}))
+                if mode == ALERT and res["result"] != "no_change":
+                    outs += self._ask_guardian_about_pickup(ev, kid, text, res["ledger_id"])
             return outs
 
         # 2) 중복: 같은 날 같은 관계자가 같은 내용을 이미 보냄 (채널 무관)
@@ -286,6 +294,12 @@ class Pipeline:
             return [Outcome(ev["id"], ts, SILENCE, "duplicate_message",
                             f"중복: {dup['ts'][11:16]} {dup['channel']} 메시지({dup['id']})와 같은 내용",
                             details={"duplicate_of": dup["id"]})]
+
+        # 2'') 모르는 사람 하원 확인 요청에 대한 등록 보호자의 답 (네/아니요가 분명할 때만, LLM 없이)
+        if mode == ALERT and ev["type"] == "message":
+            ans = rules.pickup_reply(self.store, contact, text, _kdate(ts))
+            if ans:
+                return self._apply_pickup_reply(ev, contact, text, *ans)
 
         # 2') 이미 결석인 아이의 결석 연락: 장부가 바뀔 수 없으므로 LLM을 부르지 않고 침묵 (속도 + 이유가 분명한 침묵)
         if mode == ALERT and ev["type"] == "message":
@@ -338,7 +352,46 @@ class Pipeline:
                             child_id, ch["date"], ch["item"])]
         out = ledger_outcome(self.store, ev["id"], ts, ch, res, mode, contact["name"], g.code, g.reason)
         conflict = guardian_conflict(self.store, ev["id"], ts, res) if mode == ALERT else None
-        return [out, conflict] if conflict else [out]
+        outs = [out, conflict] if conflict else [out]
+        # 서명 없는(필수 항목이 빠진) 투약의뢰서: 보류만 하지 않고 보낸 보호자에게 무엇이 빠졌고 어떻게 내면 되는지 (승인 후 전송)
+        if (mode == ALERT and ev["type"] == "med_form" and ch.get("missing") and res["result"] != "no_change"):
+            d = self.drafter.draft(recipient=contact["name"], kind="의뢰서_요청", child=child_id, date=ch["date"],
+                                   ledger_id=res["ledger_id"], event_id=ev["id"], at=ts)
+            outs.append(draft_outcome(ev, d))
+        return outs
+
+    # ------------------------------------------------------------------ 모르는 사람 하원
+    def _ask_guardian_about_pickup(self, ev: dict, kid: dict, text: str, ledger_id: int) -> list[Outcome]:
+        """등록 보호자(엄마 → 아빠 → 그 밖) 한 명에게 확인 요청 초안. 선생님 승인 후에만 보낸다."""
+        from .drafts import pickup_check_text
+        g = rules.primary_guardian(self.store, kid["id"], exclude=rules.claimed_relation(text))
+        if g is None:
+            return []
+        caller = rules.claimed_relation(text)
+        content = pickup_check_text(kid["name"], f"{kid['name']} {caller}" if caller else "보호자", ev.get("sender"))
+        d = self.drafter.draft(recipient=g["name"], kind="하원_확인", facts=content, child=kid["id"],
+                               date=_kdate(ev["ts"]), ledger_id=ledger_id, event_id=ev["id"], at=ev["ts"])
+        return [draft_outcome(ev, d)]
+
+    def _apply_pickup_reply(self, ev: dict, contact: dict, text: str, row: dict, yes: bool) -> list[Outcome]:
+        ts = ev["ts"]
+        caller = row["content"].split("등록되지 않은 발신자", 1)[-1].strip()
+        asked = self.store.read_message(row["evidence_event_id"]) if row.get("evidence_event_id") else None
+        who = rules.claimed_relation(asked["text"] if asked else "") or "모르는 분"
+        kid = self.store.child(row["child_id"])["name"]
+        if yes:
+            content, status, code = f"{who} 인계 ({caller}) · {contact['name']} 확인함", "확인됨", "pickup_confirmed_by_guardian"
+            why = f"{contact['name']}가 확인함 → {kid} {who}에게 인계해도 됨 ({caller})"
+        else:
+            content, status, code = f"인계 안 함: {who}라고 한 분({caller}) · {contact['name']}가 거절", "거절됨", \
+                "pickup_denied_by_guardian"
+            why = f"{contact['name']}가 거절함 → {kid}{_obj(kid)} {who}라고 한 분({caller})에게 보내지 마세요"
+        res = self.store.update_ledger(row["child_id"], row["date"], "하원", content, status, key=row["key"],
+                                       deadline=row["deadline"], evidence_event_id=ev["id"], evidence_quote=text.strip(),
+                                       at=ts)
+        return [Outcome(ev["id"], ts, ALERT, code, f"하원 확인 답장: {why}", row["child_id"], row["date"], "하원",
+                        res["ledger_id"], {"quote": text, "from": contact["name"], "before": row["content"],
+                                           "content": content, "status": status})]
 
     def _on_teacher_action(self, ev: dict, *_):
         ts, child = ev["ts"], ev["child"]

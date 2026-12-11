@@ -63,8 +63,12 @@ def test_key_scenarios(full_replay):
                         ("alert", "awaiting_approval")]              # 조리실 재준비 확인 초안
     assert m["e10a"] == [("record", "teacher_approved"), ("record", "sent")]
     assert m["e11"] == [("alert", "pickup_unregistered_notified")]   # 엄마가 알린 삼촌 하원
-    assert m["e12"] == [("alert", "unknown_sender_mentions_child")]  # 모르는 번호 + 지우
-    assert m["e19"] == [("alert", "med_form_incomplete")]            # 서명 없는 의뢰서
+    assert m["e12"] == [("alert", "unknown_sender_mentions_child"),  # 모르는 번호 + 지우 → 하원 보류
+                        ("alert", "awaiting_approval")]              # ↳ 지우 엄마에게 확인 요청 초안
+    assert m["e12b"] == [("alert", "pickup_confirmed_by_guardian")]  # 엄마 "네, 제 동생 맞아요" → 인계 확인
+    assert m["e36c"] == [("alert", "pickup_denied_by_guardian")]     # 엄마 "보내지 마세요" → 인계 거절
+    assert m["e19"] == [("alert", "med_form_incomplete"),            # 서명 없는 의뢰서 → 보류
+                        ("alert", "awaiting_approval")]              # ↳ 은우 아빠에게 빠진 것과 내는 법
     assert m["e22"] == [("alert", "ledger_changed")]                 # 서명 받은 의뢰서
     assert ("alert", "overdue") in m["e28"]                          # 13:30 수아 투약 미체크
     for e in ("e02", "e04", "e18", "e24", "e34", "e38"):             # 친구 단톡·광고
@@ -126,7 +130,7 @@ def test_inject_goes_through_same_pipeline():
         _, outs = replay.run(events, reference=DATA / "reference.json",
                              interpretations=DATA / "interpretations.json", out=devnull)
     m = by_event(outs)
-    assert m["inj1"] == [("alert", "unknown_sender_mentions_child")]
+    assert m["inj1"] == [("alert", "unknown_sender_mentions_child"), ("alert", "awaiting_approval")]
     assert m["inj2"] == [("silence", "duplicate_message")]
     assert m["inj3"] == [("pending", "needs_interpretation")]
 

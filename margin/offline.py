@@ -196,11 +196,16 @@ def analyst_policy(messages: list[BaseMessage]) -> AIMessage:
                       say="새 메시지 기준으로 다시 봅니다. 그날 장부, 이전 결정, 이미 보낸 기록부터 찾습니다.")
     rows = _by_name(tms, "read_ledger")[0]
     found = _by_name(tms, "search_decisions")[0]
+    return _calls(("CorrectionAnalysis", recommend(task, rows, found)), tag=tag)
+
+
+def recommend(task: dict, rows: list[dict], found: dict) -> dict:
+    """정정 분석가 절차(ANALYST_PROMPT)를 코드로 옮긴 것. 오프라인 정책과, live에서 정정 분석가 호출이 실패했을 때의
+    코드 연쇄(AgentRunner._code_cascade)가 같이 쓴다. 입력은 read_ledger / search_decisions 결과 그대로."""
     att = next((r for r in rows if r["item"] == "출석"), None)
     if att is None:
-        return _calls(("CorrectionAnalysis", {"event_id": task["event_id"], "child": task["child"],
-                                              "date": task["date"], "recommendations": [],
-                                              "unclear_points": ["출석 줄이 없음"]}), tag=tag)
+        return {"event_id": task["event_id"], "child": task["child"], "date": task["date"],
+                "recommendations": [], "unclear_points": ["출석 줄이 없음"]}
     hist = found.get("ledger_history", {})
     prior_quote = None
     for h in reversed(hist.get(str(att["id"]), hist.get(att["id"], []))):
@@ -246,8 +251,8 @@ def analyst_policy(messages: list[BaseMessage]) -> AIMessage:
                      "reason": "결석 번복 · 취소를 아직 보내지 않음 → 이전 상태로 되살림"
                                + (f" (투약 {r['deadline'][11:16]}, 도착 예정 {arrival.group(1)}시 → 시간 맞음)"
                                   if r["item"] == "투약" and arrival and r.get("deadline") else "")})
-    return _calls(("CorrectionAnalysis", {"event_id": task["event_id"], "child": task["child"], "date": task["date"],
-                                          "recommendations": recs, "unclear_points": unclear}), tag=tag)
+    return {"event_id": task["event_id"], "child": task["child"], "date": task["date"],
+            "recommendations": recs, "unclear_points": unclear}
 
 
 def _before_cancel(history: list[dict]) -> dict:

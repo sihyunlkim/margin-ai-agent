@@ -7,13 +7,16 @@
 """
 from __future__ import annotations
 
+import difflib
+import re
 from typing import Callable, Protocol
 
 from .plain import teacher_text
 from .store import Store
 
-KINDS = ("투약보고서", "조리실_취소", "조리실_재준비", "의뢰서_요청", "원재료_확인", "안내", "인수인계")
-FIXED_KINDS = ("투약보고서", "인수인계")   # LLM 없이 코드가 쓴 문장 그대로
+KINDS = ("투약보고서", "조리실_취소", "조리실_재준비", "의뢰서_요청", "원재료_확인", "안내", "인수인계", "하원_확인")
+# LLM 없이 코드가 쓴 문장 그대로. 보호자에게 가는 요청(의뢰서·하원 확인)도 같은 상황이면 늘 같은 문장이 되게 코드가 쓴다.
+FIXED_KINDS = ("투약보고서", "인수인계", "의뢰서_요청", "하원_확인")
 
 MED_REPORT_TEMPLATE = ("[투약보고서] {date} {child} · 약: {medicine} · 용량: {dose} · 의뢰 시각: {time} · "
                        "투약 시각: {given_at} · 보관: {storage} · 특이사항: {note}")
@@ -29,6 +32,90 @@ FALLBACK_TEMPLATES = {
 
 class NotApproved(PermissionError):
     """선생님 승인 기록이 없는 초안을 보내려 함."""
+
+
+class BadDraftText(PermissionError):
+    """보내면 안 되는 문장 (모델의 혼잣말, 영어 메모, 같은 문장 반복 등)."""
+
+
+# ---------------------------------------------------------------------- 초안 문장 검사 (보내기 전에 코드가)
+ALLOWED_LATIN = {"ml", "mg", "kg", "cm", "mm", "ok"}
+META = re.compile(r"(?i)\b(hmm+|wait|fix|actually|note|draft|revis\w*|correct\w*|let me|i will|i'll)\b|"
+                  r"수정\s*:|다시 쓰면|고쳐 쓰|잠깐|초안\s*:|<\s*/?\s*thinking|```|\[\s*(생각|메모|note)")
+MAX_DRAFT_CHARS = 400
+
+
+def _sentences(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?。])\s+|\n+", text)
+    return [re.sub(r"\s+", " ", p).strip(" .!?。") for p in parts if p.strip()]
+
+
+def draft_problems(text: str) -> list[str]:
+    """선생님 이름으로 나갈 문장에 섞이면 안 되는 것. 빈 목록이면 통과."""
+    problems = []
+    if not text or not text.strip():
+        return ["빈 문장"]
+    latin = [w for w in re.findall(r"[A-Za-z]{2,}", text) if w.lower() not in ALLOWED_LATIN]
+    if latin:
+        problems.append(f"영어 단어: {', '.join(latin[:5])}")
+    if META.search(text):
+        problems.append("모델의 혼잣말·수정 메모")
+    sents = [s for s in _sentences(text) if len(s) >= 8]
+    for i, a in enumerate(sents):
+        if any(difflib.SequenceMatcher(None, a, b).ratio() >= 0.8 for b in sents[i + 1:]):
+            problems.append(f"같은 문장 반복: {a[:30]}")
+            break
+    if len(text) > MAX_DRAFT_CHARS:
+        problems.append(f"너무 김 ({len(text)}자)")
+    return problems
+
+
+def _josa(word: str, pair: tuple[str, str] = ("이", "가")) -> str:
+    """받침이 있으면 앞 글자, 없으면 뒤 글자 (서명이 / 시간이 / 용량이 / 보관 방법이)."""
+    ch = (word or " ")[-1]
+    if "가" <= ch <= "힣":
+        return pair[0] if (ord(ch) - 0xAC00) % 28 else pair[1]
+    return pair[0]
+
+
+def med_request_text(store: Store, row: dict | None, child_name: str) -> str:
+    """서명된 투약의뢰서가 없을 때 보호자에게: 무엇이 빠졌고 어떻게 내면 되는지. 같은 상황이면 늘 같은 문장."""
+    from .guards import MED_FORM_NEEDED
+    content = (row or {}).get("content", "")
+    missing = []
+    m = re.search(r"누락:\s*([^·]+)", content)
+    if m:
+        missing = [x.strip() for x in m.group(1).split(",") if x.strip()]
+    what = re.sub(r"\s*·\s*(누락:[^·]*|" + re.escape(MED_FORM_NEEDED) + r")", "", content).strip(" ·")
+    what = re.sub(r"\s*\((냉장|실온|상온)\)", "", what)
+    head = f"{child_name} 보호자님, {what + ' ' if what else ''}투약 요청 잘 받았어요."
+    if missing:
+        last = missing[-1]
+        body = (f"보내 주신 투약의뢰서에 {', '.join(missing)}{_josa(last)} 빠져 있어서 아직 투약할 수 없어요. "
+                "키즈노트 투약의뢰서를 다시 열어 빠진 항목을 채우고 보호자 서명까지 해서 보내 주세요.")
+    else:
+        body = ("투약은 보호자 서명이 있는 투약의뢰서가 있어야 해 드릴 수 있어요. "
+                "키즈노트 투약의뢰서에 약 이름, 용량, 투약 시간, 보관 방법을 적고 보호자 서명까지 해서 보내 주세요.")
+    return f"{head} {body} 서명된 의뢰서를 받으면 바로 투약 목록에 올릴게요."
+
+
+def pickup_check_text(child_name: str, caller: str, number: str | None) -> str:
+    """모르는 사람의 하원 요청을 등록 보호자에게 확인. 확인 전에는 아이를 보내지 않는다."""
+    via = f" {number} 번호로" if number else ""
+    return (f"{child_name} 보호자님, 오늘{via} '{caller}'{_josa(caller, ('이라고', '라고'))} 하시는 분이 {child_name}{_josa(child_name, ('이를', '를'))} "
+            f"데리러 와도 되는지 물어 오셨어요. 등록된 연락처가 아니라 확인 전까지는 {child_name}{_josa(child_name, ('이를', '를'))} "
+            "보내지 않을게요. 보내셔도 되는 분이 맞는지 답장 부탁드려요.")
+
+
+def safe_text(kind: str, child: str, date: str | None, row: dict | None) -> str:
+    """모델 문장과 모델이 준 facts를 모두 믿을 수 없을 때: 장부 줄만으로 만든 최소 문장."""
+    what = (row or {}).get("content") or ""
+    d = (date or "")[5:].replace("-", "/")
+    return {
+        "조리실_취소": f"[조리실] {child} {d} 대체식 취소 부탁드립니다. ({what})",
+        "조리실_재준비": f"[조리실] {child} {d} 대체식을 다시 준비해 주실 수 있는지 확인 부탁드립니다. ({what})",
+        "원재료_확인": f"{d} {what} 원재료와 알레르기 유발 식품 정보를 알려 주실 수 있을까요?",
+    }.get(kind, f"{child} {d} {what}".strip())
 
 
 class Writer(Protocol):
@@ -111,19 +198,43 @@ class Drafter:
         for d in self.store.drafts(status="초안", refusal_key=key):
             return {"result": "already_drafted", "draft": d}
 
+        name = self.store.child(child_id)["name"] if child_id and child_id != "_class" else "반 전체"
+        fixed_by = None
         if kind == "인수인계":
             content = teacher_text(facts, self.store)   # margin.handover가 장부로 만든 고정 양식
+        elif kind == "의뢰서_요청":
+            content = med_request_text(self.store, row, name)
+        elif kind == "하원_확인":
+            content = facts   # pipeline이 pickup_check_text로 만든 고정 문장
         elif kind != "투약보고서":
-            name = self.store.child(child_id)["name"] if child_id and child_id != "_class" else "반 전체"
-            if self.writer is not None:
-                content = self.writer(kind=kind, recipient=recipient, facts=facts)
-            else:
-                content = FALLBACK_TEMPLATES[kind].format(child=name, date=date or "", facts=facts)
-            content = teacher_text(content, self.store)   # 보내는 문장에 내부 id가 섞이지 않게
+            content, fixed_by = self._compose(kind, recipient, facts, name, date, row)
+        if kind not in ("투약보고서", "인수인계") and draft_problems(content):
+            return {"result": "error", "error": f"초안 문장 검사 실패: {draft_problems(content)}"}
         d = self.store.create_draft(recipient=recipient, kind=kind, content=content, created_at=at,
                                     event_id=event_id, child_id=child_id, date=date, ledger_id=ledger_id,
                                     apply_status=apply_status, refusal_key=key)
-        return {"result": "drafted", "draft": d}
+        out = {"result": "drafted", "draft": d}
+        if fixed_by:
+            out["text_fixed"] = fixed_by
+        return out
+
+    def _compose(self, kind: str, recipient: str, facts: str, name: str, date: str | None,
+                 row: dict | None) -> tuple[str, dict | None]:
+        """모델 문장 → 검사 → 걸리면 고정 문형(facts) → 그것도 걸리면 장부 줄만으로 만든 문장.
+        모델의 혼잣말·영어 메모·반복 문장이 선생님 승인 대기에 올라가지 않게 한다 (live에서 조리실로 나간 적 있음)."""
+        tried = []
+        if self.writer is not None:
+            text = teacher_text(self.writer(kind=kind, recipient=recipient, facts=facts), self.store)
+            probs = draft_problems(text)
+            if not probs:
+                return text, None
+            tried.append({"source": "writer", "problems": probs, "text": text[:300]})
+        text = teacher_text(FALLBACK_TEMPLATES[kind].format(child=name, date=date or "", facts=facts), self.store)
+        probs = draft_problems(text)
+        if not probs:
+            return text, ({"used": "template", "rejected": tried} if tried else None)
+        tried.append({"source": "template(facts)", "problems": probs, "text": text[:300]})
+        return teacher_text(safe_text(kind, name, date, row), self.store), {"used": "ledger_only", "rejected": tried}
 
 
 class Outbox:
@@ -147,6 +258,8 @@ class Outbox:
             return {"result": "already_sent", "draft": d}
         if d["status"] != "승인됨":
             raise NotApproved(f"선생님 승인 없이 보낼 수 없음 (초안 {draft_id}: {d['status']})")
+        if d["kind"] not in ("투약보고서", "인수인계") and draft_problems(d["content"]):   # 마지막 관문
+            raise BadDraftText(f"보내면 안 되는 문장이라 보내지 않음: {', '.join(draft_problems(d['content']))}")
         date = d["date"] or at[:10]
         if self.store.snapshot_diff(d["recipient"], date, d["content"]) == "no_change":
             self.store.set_draft(draft_id, status="전송됨")

@@ -372,14 +372,16 @@ class AgentRunner:
     def handle(self, ev: dict, contact: dict) -> list[Outcome]:
         from langchain_core.messages import HumanMessage
         self.session.begin(ev, contact)
-        result = self.graph.invoke({"messages": [HumanMessage(self._prompt(ev, contact))]},
-                                   self._config(ev["id"], ev))
+        result, error = self._invoke({"messages": [HumanMessage(self._prompt(ev, contact))]}, ev)
         if not result.get("__interrupt__"):
             self._apply_missed_changes(ev)
-        missed = self._missed_cascade(result)
+        missed = None if error else self._missed_cascade(result)
         if missed:   # 출석이 바뀌었는데 정정 분석가를 부르지 않고 끝냄 → 같은 thread에서 한 번 더 시킨다
-            result = self.graph.invoke({"messages": [HumanMessage(self._cascade_nudge(ev, missed))]},
-                                       self._config(ev["id"], ev))
+            result, error = self._invoke({"messages": [HumanMessage(self._cascade_nudge(ev, missed))]}, ev)
+        att = self._attendance_change()
+        if att and not result.get("__interrupt__") and not self._cascade_done(result):
+            # 정정 분석가가 실패(API 거절, 오류)했거나 결과 없이 끝남 → 연쇄를 조용히 건너뛰지 않고 코드 규칙으로 처리
+            self._code_cascade(ev, att, error or self._analyst_error(result))
         outs = self._finish(ev["id"], result)
         if not outs:
             final = result["messages"][-1].content if result.get("messages") else ""
@@ -390,6 +392,73 @@ class AgentRunner:
                 outs = [Outcome(ev["id"], ev["ts"], SILENCE, "agent_no_action",
                                 f"에이전트 판단: 장부 변화 없음 · {str(final)[:120]}")]
         return outs
+
+    def _invoke(self, payload, ev: dict) -> tuple[dict, str | None]:
+        """그래프 실행. 실패해도(모델 거절·API 오류) 여기까지 쌓인 결정은 남기고, 이유를 돌려준다."""
+        try:
+            return self.graph.invoke(payload, self._config(ev["id"], ev)), None
+        except Exception as e:   # noqa: BLE001 - 어떤 실패든 선생님 화면과 코드 안전망으로 넘긴다
+            reason = f"{type(e).__name__}: {str(e)[:200]}"
+            self.session.outcomes.append(Outcome(ev["id"], ev["ts"], PENDING, "agent_error",
+                                                 f"에이전트 실행 중 오류 → 코드가 할 수 있는 일은 이어서 처리: {reason}"))
+            return {}, reason
+
+    def _attendance_change(self) -> Outcome | None:
+        return next((o for o in self.session.outcomes
+                     if o.item == "출석" and o.action == ALERT and not o.details.get("cascade")
+                     and o.reason_code in ("ledger_changed", "reconfirm_required")), None)
+
+    def _cascade_done(self, result: dict) -> bool:
+        """정정 분석가가 결과를 돌려줬거나, 연쇄 반영이 하나라도 있으면 끝난 것으로 본다."""
+        if any(o.details.get("cascade") or o.reason_code == "cascade_fallback" for o in self.session.outcomes):
+            return True
+        return self._analyst_error(result) is None and any(
+            getattr(m, "type", "") == "tool" and getattr(m, "name", "") == "task" for m in result.get("messages", []))
+
+    @staticmethod
+    def _analyst_error(result: dict) -> str | None:
+        """task(정정 분석가) 결과가 오류면 그 내용. 부르지 않았으면 '결과 없음'."""
+        tms = [m for m in result.get("messages", []) if getattr(m, "type", "") == "tool" and getattr(m, "name", "") == "task"]
+        if not tms:
+            return "정정 분석가 결과 없음"
+        last = tms[-1]
+        text = str(last.content)
+        if getattr(last, "status", "success") == "error" or text.lstrip().lower().startswith("error") \
+                or "refusal" in text.lower():
+            return text[:200]
+        return None
+
+    def _code_cascade(self, ev: dict, att: Outcome, why: str | None) -> None:
+        """정정 분석가 절차를 코드로 (offline.recommend). 권고 반영과 초안은 에이전트와 같은 도구를 쓴다.
+        초안은 승인 대기에 올라가고, 승인되면 파이프라인이 바로 보낸다 (승인 없이 보내지 않음은 그대로)."""
+        from .offline import recommend
+        child = self.store.child(att.child_id)["name"]
+        rows = self.store.read_ledger(child=att.child_id, date=att.date)
+        found = json.loads(self.tools["search_decisions"](child=att.child_id))
+        analysis = recommend({"event_id": ev["id"], "child": child, "date": att.date}, rows, found)
+        recs = [r for r in analysis["recommendations"] if r["action"] != "keep"]
+        note = f" · 확인 필요: {' / '.join(analysis['unclear_points'])}" if analysis.get("unclear_points") else ""
+        self.session.outcomes.append(Outcome(
+            ev["id"], ev["ts"], ALERT, "cascade_fallback",
+            f"정정 분석가를 쓸 수 없어 코드 규칙으로 같은 날 연쇄를 처리함: {child} {att.date[5:]} · 권고 {len(recs)}건{note}",
+            att.child_id, att.date, "출석", att.ledger_id, {"analyst_error": why, "recommendations": recs}))
+        for r in recs:
+            content = r.get("new_content") or ""
+            status = {"cancel": "취소됨", "reconfirm": "보류"}.get(r["action"]) or r.get("new_status") or "예정"
+            res = json.loads(self.tools["update_ledger"](
+                child=child, date=att.date, item=r["item"], content=content, status=status,
+                evidence_event_id=ev["id"], evidence_quote=r["evidence_quote"], key=r.get("key", "default"),
+                why=r["reason"], cascade=True))
+            if not r.get("notify"):
+                continue
+            if r["action"] == "cancel" and res.get("result") == "reconfirm_required":
+                kind, apply = "조리실_취소", "취소됨"
+            elif r["action"] == "reconfirm":
+                kind, apply = "조리실_재준비", "전송됨"
+            else:
+                continue
+            self.tools["draft_message"](recipient=r["notify"], kind=kind, facts=f"{content} · {r['reason']}",
+                                        ledger_id=r["ledger_id"], apply_status=apply)
 
     def _apply_missed_changes(self, ev: dict) -> None:
         """반영 안전망 (모델과 무관하게 코드가 확인한다).
