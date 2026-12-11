@@ -288,6 +288,7 @@ class Demo:
             self.queue.sort(key=lambda e: e["ts"])
             self.log: list[dict] = []
             self.n = 0
+            self.epoch = getattr(self, "epoch", 0) + 1   # 화면들이 같은 판을 보고 있는지 (공책·선생님 폰 동기화)
             self.clock = self.queue[0]["ts"]
 
     def _record(self, ev: dict, outs, steps, origin: str):
@@ -398,6 +399,7 @@ class Demo:
                 d["child_name"] = names.get(d["child_id"])
             nxt = self.queue[0] if self.queue else None
             return {
+                "version": f"{self.epoch}:{len(self.log)}:{self.agent}:{self.decisions}",
                 "agent": self.agent, "decisions": self.decisions, "has_key": models.has_api_key(),
                 "tracing": tracing.status(), "clock": self.clock, "connected_at": st.get_state("connected_at"),
                 "remaining": len(self.queue), "meeting": _meeting_badge(st, self.clock),
@@ -420,6 +422,10 @@ def _meeting_badge(st, clock: str) -> dict | None:
         if handover.minus(m.start, handover.LEAD_MIN) <= clock < m.end:
             return {"span": m.span, "short": m.short, "phase": "now" if m.active(clock) else "soon"}
     return None
+
+
+# 화면 주소: / 공책(에이전트의 속) · /teacher 선생님 폰 (홈 화면에 추가 가능) · /split 영상용 나란히 보기
+PAGES = {"/teacher": "/teacher.html", "/teacher/": "/teacher.html", "/split": "/split.html", "/split/": "/split.html"}
 
 
 def make_handler(demo: Demo):
@@ -458,10 +464,12 @@ def make_handler(demo: Demo):
             path = self.path.split("?")[0]
             if path == "/api/state":
                 return self._json(demo.state())
+            path = PAGES.get(path, path)
             f = (STATIC / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
             if STATIC.resolve() not in f.parents or not f.is_file():
                 return self._send(404, b"not found", "text/plain")
-            ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+            ctype = ("application/manifest+json" if f.suffix == ".webmanifest"
+                     else mimetypes.guess_type(f.name)[0] or "application/octet-stream")
             if ctype.startswith("text/") or ctype.endswith("javascript"):
                 ctype += "; charset=utf-8"
             self._send(200, f.read_bytes(), ctype)
@@ -532,6 +540,9 @@ def main(argv=None):
     srv = QuietServer((a.host, a.port), make_handler(demo))
     url = f"http://{a.host}:{a.port}"
     print(f"Margin 웹 데모 · {url} · 에이전트: {a.agent}" + (f" · {tracing.status()}" if tracing.status() else ""))
+    print(f"  공책(에이전트의 속) {url}/ · 선생님 폰 {url}/teacher · 영상용 나란히 보기 {url}/split")
+    if a.host in ("127.0.0.1", "localhost"):
+        print("  휴대폰으로 보려면 같은 와이파이에서 --host 0.0.0.0 으로 실행하고 http://<이 컴퓨터 IP>:%d/teacher" % a.port)
     if a.agent == "live":
         print(f"모델 ({models.preset_name()}): {models.summary()}")
     if a.open:
