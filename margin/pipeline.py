@@ -518,7 +518,8 @@ class Pipeline:
             return [Outcome(ev["id"], ts, SILENCE, "already_done", f"이미 완료로 기록된 일: {child} {item}",
                             res["after"]["child_id"], date, item, res["ledger_id"])]
         who = f"{ev['by']} 기록" if ev.get("by") else "선생님 기록"
-        outs = [Outcome(ev["id"], ts, RECORD, "teacher_marked_done", f"{who}: {child} {item} 완료",
+        outs = [Outcome(ev["id"], ts, RECORD, "teacher_marked_done", f"{who}: {child} {item} 완료"
+                        + (" (예정보다 이른 시각임을 확인하고 체크)" if ev.get("early_confirmed") else ""),
                         res["after"]["child_id"], date, item, res["ledger_id"])]
         if item == "투약" and self.connected:
             # 체크 = 투약 완료 기록 → 투약보고서 초안 (고정 양식, LLM 없음) → 선생님 승인 후 전송

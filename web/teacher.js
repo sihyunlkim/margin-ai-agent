@@ -25,8 +25,16 @@ async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const res = await fetch(path, opts);
   const data = await res.json();
+  reloadIfUpdated((data.state || data).build);
   if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
   return data;
+}
+// 서버가 새 버전으로 다시 켜지면 열려 있던 화면도 새로 받는다 (옛 화면이 새 서버와 어긋나지 않게)
+let build = null;
+function reloadIfUpdated(b) {
+  if (!b) return;
+  if (build && b !== build) location.reload();
+  build = build || b;
 }
 
 async function act(path, body) {
@@ -441,17 +449,19 @@ function renderDays(today) {
   b.hidden = !open; b.textContent = open;
 }
 
-async function check(btn) {
+async function check(btn, confirmed = false) {
   const id = +btn.dataset.check;
   if (btn.dataset.done) return uncheck(btn, id);
   const held = S.ledger.find((x) => x.id === id);
   if (held && held.needs_form) return medFormSheet(held);   // 보류된 약: 의뢰서 확인이 먼저, 체크는 그다음
   if (btn.dataset.day > S.clock.slice(0, 10)) { hud("그날이 되면 체크할 수 있어요", "no"); return; }
+  if (held && held.ask && held.ask.done && !confirmed)
+    return askSheet("예정보다 일러요", held.ask.done, "네, 먹였어요", () => check(document.querySelector(`[data-check="${id}"]`) || btn, true));
   checking.add(id);
   btn.classList.add("on", "pop");
   btn.closest(".rem").classList.add("done");
   if (navigator.vibrate) navigator.vibrate(10);
-  const r = await act("/api/check", { ledger_id: id });
+  const r = await act("/api/check", { ledger_id: id, confirmed });
   checking.delete(id);
   render();
   if (!r) return;
@@ -584,8 +594,26 @@ async function saveRow(btn) {
     if (!body.child) { hud("아이를 골라 주세요", "no"); return; }
   }
   if (!body.content) { hud("내용을 적어 주세요", "no"); return; }
+  const send = async () => afterEdit(await act("/api/edit", body), id ? "고쳤어요" : "추가했어요");
+  const ask = ((S.ledger.find((x) => x.id === id) || {}).ask || {})[{ 완료: "done", 취소됨: "delete" }[status]];
+  if (ask) return askSheet(status === "완료" ? "예정보다 일러요" : "취소할까요?", ask, status === "완료" ? "네, 먹였어요" : "그래도 취소하기", () => { body.confirmed = true; return send(); }, status !== "완료");
   closeSheet();
-  await afterEdit(await act("/api/edit", body), id ? "고쳤어요" : "추가했어요");
+  await send();
+}
+function deleteRow(id) {
+  const send = async (confirmed) => afterEdit(await act("/api/edit", { op: "delete", ledger_id: id, confirmed }), "삭제했어요");
+  const ask = ((S.ledger.find((x) => x.id === id) || {}).ask || {}).delete;
+  if (ask) return askSheet("삭제할까요?", ask, "그래도 삭제하기", () => send(true), true);
+  closeSheet();
+  return send(false);
+}
+
+// ── 하기 전에 한 번 더 묻기 ───────────────────────────
+let onYes = null;
+function askSheet(title, text, yes, fn, danger = false) {
+  onYes = fn;
+  openSheet(`<div class="sheet-head"><button class="nav-btn" data-close>취소</button><h2>${esc(title)}</h2><span></span></div>
+    <div class="sheet-body"><p class="lead">${esc(text)}</p><button class="${danger ? "danger" : "confirm"}" data-yes>${esc(yes)}</button></div>`);
 }
 
 async function afterEdit(r, okText) {
@@ -694,7 +722,8 @@ document.addEventListener("click", async (e) => {
   }
   if (t.dataset.saveRow !== undefined) return saveRow(t);
   if (t.dataset.medForm) return confirmMedForm(+t.dataset.medForm);
-  if (t.dataset.deleteRow) { closeSheet(); return afterEdit(await act("/api/edit", { op: "delete", ledger_id: +t.dataset.deleteRow }), "삭제했어요"); }
+  if (t.dataset.deleteRow) return deleteRow(+t.dataset.deleteRow);
+  if (t.dataset.yes !== undefined) { const fn = onYes; onYes = null; closeSheet(); return fn && fn(); }
   if (t.dataset.approve) return approve(+t.dataset.approve);
   if (t.dataset.reject) return rejectSheet(+t.dataset.reject);
   if (t.dataset.reason) {

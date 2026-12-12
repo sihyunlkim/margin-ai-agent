@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import mimetypes
 import os
@@ -33,6 +34,19 @@ from replay import DATA, load_events, make_pipeline, parse_inject
 
 ROOT = Path(__file__).parent
 STATIC = ROOT / "web"
+
+
+def build_id() -> str:
+    """화면·서버 코드의 지문. 열려 있던 화면은 이 값이 바뀌면 스스로 새로고침한다 (업데이트 전 화면이 남지 않게)."""
+    h = hashlib.sha256()
+    for f in sorted([ROOT / "web.py", *STATIC.rglob("*"), *(ROOT / "margin").rglob("*.py")]):
+        if f.is_file() and not f.name.startswith("."):
+            h.update(f.relative_to(ROOT).as_posix().encode() + b"\0" + f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+BUILD = build_id()   # 서버가 켜질 때 한 번
+EARLY_MED_MIN = 30   # 예정 시각보다 이만큼 넘게 이르면 투약 체크 전에 한 번 더 묻는다
 
 CHANNELS = {"kakao": "카카오톡", "sms": "문자", "kidsnote": "키즈노트", "call_transcript": "통화 기록",
             "inject": "직접 입력"}
@@ -66,6 +80,11 @@ INJECT_EXAMPLES = [
 
 class BusyError(RuntimeError):
     pass
+
+
+def error_text(e: Exception) -> str:
+    """화면에 보일 오류. 우리가 쓴 안내 문장(ValueError·BusyError)은 문장만, 예상 못 한 오류는 종류도 함께."""
+    return str(e) if type(e) in (ValueError, BusyError) else f"{type(e).__name__}: {e}"
 
 
 def rules_text(ev: dict) -> str:
@@ -250,7 +269,7 @@ class Demo:
                 self.job_result = fn()
             except Exception as e:   # 화면에 그대로 보여 준다
                 traceback.print_exc()
-                self.job_error = f"{type(e).__name__}: {e}"
+                self.job_error = error_text(e)
             finally:
                 self.current = None
                 self._cached = self.snapshot()
@@ -376,7 +395,28 @@ class Demo:
         if m:
             raise ValueError(f"교사회의가 끝나는 {m.end[11:16]} 뒤에 체크할 수 있어요")
 
-    def check(self, ledger_id: int) -> dict:
+    def _asks(self, row: dict) -> dict:
+        """하기 전에 한 번 더 물을 일: {"done": 완료로 바꿀 때, "delete": 지우거나 취소할 때}."""
+        from margin import handover
+        if row["status"] in DONE_STATUSES:
+            return {}
+        m = handover.unfinished(self.store, row, self.clock)
+        if m:
+            return {"delete": f"교사회의({m.span})가 아직 끝나지 않았어요. 지우면 인수인계 메모와 {m.end[11:16]} 복귀 요약이 나오지 않아요."}
+        due = row["deadline"]
+        if row["item"] == "투약" and due and self.clock < handover.minus(due, EARLY_MED_MIN):
+            return {"done": f"{due[11:16]}에 먹일 약인데 지금은 {self.clock[11:16]}이에요. 벌써 먹였나요? "
+                            f"투약보고서에 {self.clock[11:16]}에 먹인 것으로 적혀요."}
+        return {}
+
+    def _need_yes(self, row: dict, what: str, confirmed: bool) -> bool:
+        """한 번 더 물어야 하는데 선생님이 아직 답하지 않았으면 막는다. 묻고 나서 하는 일이면 True."""
+        ask = self._asks(row).get(what)
+        if ask and not confirmed:
+            raise ValueError(ask)
+        return bool(ask)
+
+    def check(self, ledger_id: int, confirmed: bool = False) -> dict:
         """할 일 목록의 동그라미 체크 = 선생님이 그 일을 했다는 기록 (대본의 투약·하원 체크와 같은 길)."""
         from margin.guards import MED_CHECK_BLOCKED, med_needs_form
         with self.lock:
@@ -390,11 +430,14 @@ class Demo:
             self._block_unfinished_meeting(r)
             if med_needs_form(self.store, r):
                 raise ValueError(MED_CHECK_BLOCKED)
+            early = self._need_yes(r, "done", confirmed)
             self.n += 1
             child = r["child_id"] if r["child_id"] == "_class" else self.store.child(r["child_id"])["name"]
             action = {"투약": "med_check", "하원": "pickup_done"}.get(r["item"], "mark_done")
             ev = {"id": f"web{self.n}", "ts": self.clock, "type": "teacher_action", "action": action,
                   "child": child, "date": r["date"], "key": r["key"], "by": "선생님 (할 일 목록)"}
+            if early:
+                ev["early_confirmed"] = True
             if action == "mark_done":
                 ev["item"] = r["item"]
             first_seq = len(self.log)
@@ -424,6 +467,9 @@ class Demo:
                 cid, date, item, key = r["child_id"], r["date"], r["item"], r["key"]
                 if op == "update" and body.get("status") == "완료":
                     self._block_unfinished_meeting(r)
+                    self._need_yes(r, "done", bool(body.get("confirmed")))
+                if op == "delete" or body.get("status") == "취소됨":
+                    self._need_yes(r, "delete", bool(body.get("confirmed")))
             if op != "delete" and not (body.get("content") or "").strip():
                 raise ValueError("내용을 적어 주세요")
             if body.get("status") and body["status"] not in STATUSES:
@@ -521,6 +567,9 @@ class Demo:
                 if med_needs_form(st, r):   # 폰: 동그라미를 누르면 체크 대신 '서명된 의뢰서를 받았나요?'
                     src = med_form_for(st, r)
                     r["needs_form"] = med_hint(r["content"], r["key"], r["deadline"], src and src["raw"].get("form"))
+                asks = self._asks(r)
+                if asks:
+                    r["ask"] = asks   # 폰: 이 일을 하기 전에 한 번 더 묻는 말
                 r["history"] = [{"at": h["at"], "event_id": h["event_id"], "result": h["result"],
                                  "content": (h["after"] or {}).get("content"),
                                  "status": (h["after"] or {}).get("status")} for h in st.ledger_history(r["id"])]
@@ -531,6 +580,7 @@ class Demo:
                 d["child_name"] = names.get(d["child_id"])
             nxt = self.queue[0] if self.queue else None
             return {
+                "build": BUILD,
                 "version": f"{self.epoch}:{len(self.log)}:{self.agent}:{self.decisions}",
                 "agent": self.agent, "decisions": self.decisions, "has_key": models.has_api_key(),
                 "tracing": tracing.status(), "clock": self.clock, "connected_at": st.get_state("connected_at"),
@@ -630,7 +680,7 @@ def make_handler(demo: Demo):
                 elif path == "/api/med_form":
                     return self._job(lambda: demo.confirm_med_form(body), label)
                 elif path == "/api/check":
-                    return self._job(lambda: demo.check(int(body["ledger_id"])), label)
+                    return self._job(lambda: demo.check(int(body["ledger_id"]), bool(body.get("confirmed"))), label)
                 elif path == "/api/inject":
                     if not body.get("sender") or not body.get("text"):
                         return self._json({"error": "보낸 사람과 내용을 모두 적어 주세요"}, 400)
@@ -651,7 +701,7 @@ def make_handler(demo: Demo):
                     return self._json({"error": "없는 주소"}, 404)
             except Exception as e:   # 화면에 그대로 보여 준다
                 traceback.print_exc()
-                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+                return self._json({"error": error_text(e)}, 500)
             return self._json({**r, "state": demo.state()})
 
     return Handler

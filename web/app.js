@@ -21,8 +21,16 @@ async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const res = await fetch(path, opts);
   const data = await res.json();
+  reloadIfUpdated((data.state || data).build);
   if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
   return data;
+}
+// 서버가 새 버전으로 다시 켜지면 열려 있던 화면도 새로 받는다
+let build = null;
+function reloadIfUpdated(b) {
+  if (!b) return;
+  if (build && b !== build) location.reload();
+  build = build || b;
 }
 
 async function act(path, body, opts = {}) {
