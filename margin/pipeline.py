@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from . import handover, rules
+from . import handover, prefs, rules
 from .drafts import BadDraftText, Drafter, NotApproved, Outbox
 from .guards import (MED_CHECK_BLOCKED, MED_REPORT_FIELDS, complete_med_form, guard_change, med_form_time,
                      med_matches_form, med_needs_form)
@@ -269,6 +269,8 @@ class Pipeline:
             "teacher_edit": self._on_teacher_edit,
             "teacher_undo": self._on_teacher_undo,
             "teacher_med_form": self._on_teacher_med_form,
+            "teacher_prefs": self._on_teacher_prefs,
+            "teacher_baseline": self._on_teacher_baseline,
         }.get(ev["type"])
         if handler is None:
             outs = [Outcome(ev["id"], ts, SILENCE, "unknown_event_type", f"알 수 없는 이벤트 종류: {ev['type']}")]
@@ -278,6 +280,8 @@ class Pipeline:
         if self.connected:
             outs += self._check_overdue(ev)
             outs = self._handover(ev, outs)
+            prefs.apply(self.store, outs, ts, ALERT)   # 선생님 설정: 바로 / 모아 보기 / 기록만 (알림의 때만 바꾼다)
+            outs += self._digest(ev)
         if not outs:
             if ev["type"] == "tick":
                 outs = [Outcome(ev["id"], ts, SILENCE, "tick_nothing_due", "시각 경과: 기한이 지난 미완료 항목 없음")]
@@ -788,6 +792,66 @@ class Pipeline:
                                 row["child_id"], row["date"], row["item"], row["id"],
                                 {"content": row["content"], "deadline": row["deadline"]}))
         return outs
+
+    # ------------------------------------------------------------------ 선생님 설정 · 반 기본값 (margin.prefs)
+    SAFE_NOTE = "아이 안전 알림, 서명 없는 약 보류, 보호자 확인, 보내기 전 승인은 설정과 무관하게 그대로"
+
+    def _on_teacher_prefs(self, ev: dict, *_):
+        """알림 설정 바꾸기 (온보딩 포함). 바뀐 것을 결정 기록에 남긴다."""
+        st, ts = self.store, ev["ts"]
+        before = prefs.load(st)
+        after = prefs.save(st, {**before, **(ev.get("prefs") or {})})
+        diff = prefs.changes(before, after)
+        first = after["onboarded"] and not before["onboarded"]
+        details = {"before": before, "after": after, "changes": diff, "summary": prefs.describe(after)}
+        if first:
+            reason = "선생님 알림 설정 (처음): " + " / ".join(prefs.describe(after))
+        elif diff:
+            reason = "선생님 알림 설정 변경: " + " / ".join(diff)
+        else:
+            return [Outcome(ev["id"], ts, RECORD, "prefs_unchanged", "선생님 알림 설정 그대로", details=details)]
+        return [Outcome(ev["id"], ts, RECORD, "prefs_changed", f"{reason} · {self.SAFE_NOTE}", details=details)]
+
+    def _on_teacher_baseline(self, ev: dict, *_):
+        """반 기본값 (등록 보호자, 알레르기, 정기 투약, 하원 시각): 확인하거나 고친다. 바뀐 것을 결정 기록에 남긴다."""
+        st, ts = self.store, ev["ts"]
+        if ev.get("confirm"):
+            kids = st.children()
+            base = [st.baseline(c["id"]) for c in kids]
+            times: dict[str, int] = {}
+            for b in base:
+                times[b["pickup_time"]] = times.get(b["pickup_time"], 0) + 1
+            reason = (f"반 기본값 확인 (선생님): 아이 {len(kids)}명 · 하원 보호자 "
+                      f"{sum(g['can_pickup'] for b in base for g in b['guardians'])}명 · "
+                      f"알레르기 {sum(bool(b['allergies']) for b in base)}명 · "
+                      f"정기 투약 {sum(len(b['regular_meds']) for b in base)}건 · 하원 시각 "
+                      + ", ".join(f"{t} {n}명" for t, n in sorted(times.items())))
+            return [Outcome(ev["id"], ts, RECORD, "baseline_confirmed", reason, details={"children": len(kids)})]
+        cid = st.child_id(ev["child"])
+        before = st.baseline(cid)
+        after = st.set_baseline(cid, **{k: ev[k] for k in ("pickup_time", "guardians", "allergies", "regular_meds")
+                                        if k in ev})
+        diff = prefs.baseline_changes(before, after)
+        details = {"before": before, "after": after, "changes": diff}
+        if not diff:
+            return [Outcome(ev["id"], ts, RECORD, "baseline_unchanged", f"반 기본값 그대로: {after['name']}",
+                            cid, details=details)]
+        return [Outcome(ev["id"], ts, RECORD, "baseline_changed",
+                        f"반 기본값 변경 (선생님): {after['name']} · " + " / ".join(diff), cid, details=details)]
+
+    def _digest(self, ev: dict) -> list[Outcome]:
+        """설정 때문에 미뤄 둔 알림이 그 시각을 지나면 '모아 보기' 알림 하나로."""
+        st, ts = self.store, ev["ts"]
+        due = prefs.due(st, ts)
+        if not due:
+            return []
+        lines = [prefs.item_line(st, d) for d in due]
+        slot = min(d["details"]["route"]["deliver_at"] for d in due)
+        items = [{"decision_id": d["id"], "child_id": d["child_id"], "item": d["item"], "ts": d["ts"],
+                  "line": line, "why": d["details"]["route"]["why"]} for d, line in zip(due, lines)]
+        return [Outcome(ev["id"], ts, ALERT, "digest", f"모아 보기 ({slot[11:16]}) · {len(due)}건: " + " / ".join(lines),
+                        date=ts[:10], details={"decision_ids": [d["id"] for d in due], "slot": slot,
+                                               "lines": lines, "items": items})]
 
     # ------------------------------------------------------------------ 교사회의 인수인계 (margin.handover)
     def _handover(self, ev: dict, outs: list[Outcome]) -> list[Outcome]:

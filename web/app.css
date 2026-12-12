@@ -632,3 +632,9 @@ textarea.letter:focus { box-shadow: 0 0 0 2px var(--blue), 0 0 0 6px rgba(0, 122
 .example:hover { border-color: var(--blue); background: var(--sky-soft); }
 .sent { background: var(--mint-soft); }
 .toast { background: rgba(30, 30, 32, .92); }
+
+/* 선생님 설정에 따른 알림 시점 (바로 / 모아 보기 / 기록만) */
+.note .route { display: block; font-size: 12px; font-weight: 600; margin-bottom: 3px; color: #248a3d; }
+.note .route.digest { color: #5856d6; }
+.note .route.log { color: rgba(60, 60, 67, .6); }
+.note .route.now { color: #ff3b30; }

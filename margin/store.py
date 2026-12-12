@@ -3,7 +3,8 @@
 핵심 테이블 3개
   1. ledger          아이별·날짜별 장부 한 줄 (아이 / 날짜 / 항목 / 내용 / 상태 / 기한 / 근거)
   2. sent_snapshots  누구에게, 어느 날짜분, 무슨 내용을, 언제 보냈는지 (변경분 비교용)
-  3. 기준 정보       children, guardians, contacts(+contact_identifiers), allergies, settings
+  3. 기준 정보       children, guardians, contacts(+contact_identifiers), allergies, regular_meds, settings
+                     (반 기본값: 선생님이 온보딩에서 확인하고 고친다. 고친 내용은 decisions에 기록)
 
 보조 테이블
   events          들어온 원문 이벤트 (read_message)
@@ -44,6 +45,9 @@ CREATE TABLE IF NOT EXISTS guardians (
 );
 CREATE TABLE IF NOT EXISTS allergies (
     child_id TEXT NOT NULL, allergen TEXT NOT NULL, note TEXT, PRIMARY KEY (child_id, allergen)
+);
+CREATE TABLE IF NOT EXISTS regular_meds (
+    child_id TEXT NOT NULL, medicine TEXT NOT NULL, dose TEXT, time TEXT, note TEXT, PRIMARY KEY (child_id, medicine)
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
@@ -118,6 +122,9 @@ class Store:
                       (ch["id"], ch["name"], ch.get("birth_month"), ch.get("pickup_time", ref["defaults"]["pickup_time"])))
             for al in ch.get("allergies", []):
                 c.execute("INSERT OR REPLACE INTO allergies VALUES (?,?,?)", (ch["id"], al["allergen"], al.get("note")))
+            for m in ch.get("regular_meds", []):
+                c.execute("INSERT OR REPLACE INTO regular_meds VALUES (?,?,?,?,?)",
+                          (ch["id"], m["medicine"], m.get("dose"), m.get("time"), m.get("note")))
             for g in ch.get("guardians", []):
                 c.execute("INSERT OR REPLACE INTO guardians VALUES (?,?,?,?)",
                           (ch["id"], g["relation"], g.get("contact_id"), int(g.get("can_pickup", True))))
@@ -156,6 +163,52 @@ class Store:
 
     def allergies(self, child_id: str) -> list[dict]:
         return [dict(r) for r in self.conn.execute("SELECT * FROM allergies WHERE child_id=?", (child_id,))]
+
+    def regular_meds(self, child_id: str) -> list[dict]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM regular_meds WHERE child_id=? ORDER BY medicine",
+                                                   (child_id,))]
+
+    def baseline(self, child_id: str) -> dict:
+        """반 기본값 한 아이분: 하원 시각, 등록 보호자, 알레르기, 정기 투약."""
+        ch = self.child(child_id)
+        return {"child_id": ch["id"], "name": ch["name"], "pickup_time": ch["pickup_time"],
+                "guardians": [{"relation": g["relation"], "can_pickup": bool(g["can_pickup"]),
+                               "contact_id": g["contact_id"]} for g in self.guardians(ch["id"])],
+                "allergies": [{"allergen": a["allergen"], "note": a["note"] or ""} for a in self.allergies(ch["id"])],
+                "regular_meds": [{k: m[k] or "" for k in ("medicine", "dose", "time", "note")}
+                                 for m in self.regular_meds(ch["id"])]}
+
+    def set_baseline(self, child_id: str, *, pickup_time: str | None = None, guardians: list[dict] | None = None,
+                     allergies: list[dict] | None = None, regular_meds: list[dict] | None = None) -> dict:
+        """선생님이 반 기본값을 고친다. 준 칸만 통째로 바꾼다. 연락처가 있던 보호자는 연락처를 그대로 잇는다."""
+        cid = self.child_id(child_id)
+        c = self.conn
+        if pickup_time is not None:
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", pickup_time):
+                raise ValueError(f"하원 시각은 16:00 처럼 적어 주세요: {pickup_time}")
+            c.execute("UPDATE children SET pickup_time=? WHERE id=?", (pickup_time, cid))
+        if guardians is not None:
+            old = {g["relation"]: g["contact_id"] for g in self.guardians(cid)}
+            c.execute("DELETE FROM guardians WHERE child_id=?", (cid,))
+            for g in guardians:
+                rel = (g.get("relation") or "").strip()
+                if rel:
+                    c.execute("INSERT OR REPLACE INTO guardians VALUES (?,?,?,?)",
+                              (cid, rel, g.get("contact_id") or old.get(rel), int(bool(g.get("can_pickup", True)))))
+        if allergies is not None:
+            c.execute("DELETE FROM allergies WHERE child_id=?", (cid,))
+            for a in allergies:
+                if (a.get("allergen") or "").strip():
+                    c.execute("INSERT OR REPLACE INTO allergies VALUES (?,?,?)",
+                              (cid, a["allergen"].strip(), (a.get("note") or "").strip()))
+        if regular_meds is not None:
+            c.execute("DELETE FROM regular_meds WHERE child_id=?", (cid,))
+            for m in regular_meds:
+                if (m.get("medicine") or "").strip():
+                    c.execute("INSERT OR REPLACE INTO regular_meds VALUES (?,?,?,?,?)",
+                              (cid, m["medicine"].strip(), m.get("dose") or "", m.get("time") or "", m.get("note") or ""))
+        c.commit()
+        return self.baseline(cid)
 
     def find_contact(self, sender: str | None) -> dict | None:
         """발신 식별자(전화번호, 키즈노트 id) 또는 연락처 이름으로 관계자를 찾는다."""

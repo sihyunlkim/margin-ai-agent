@@ -455,3 +455,70 @@ def test_undo_goes_through_the_http_api():
         assert _row(demo, seo["id"])["status"] != "완료"
     finally:
         srv.shutdown()
+
+
+# ---------------------------------------------------------------------- 온보딩 · 알림 설정 · 반 기본값
+FOCUS = {"med_pickup": "now", "low": "lunch", "class_time": {"start": "10:00", "end": "12:00"}, "onboarded": True}
+
+
+def phone_alerts(demo):
+    """폰에 그 자리에서 뜬 알림 수 (이벤트 단위, 결정 카드·미룬 알림 제외) = /split의 숫자."""
+    held = lambda o: ((o["details"] or {}).get("route") or {}).get("mode") in ("digest", "log")   # noqa: E731
+    return sum(any(o["action"] == "alert" and o["reason_code"] not in ("awaiting_approval", "handover_memo_drafted")
+                   and not held(o) for o in l["outcomes"]) for l in demo.log)
+
+
+def test_state_has_prefs_and_class_baseline_for_onboarding():
+    s = web.Demo("offline").snapshot()
+    assert s["prefs"]["onboarded"] is False and s["prefs"]["low"] == "now"
+    jian = next(c for c in s["children"] if c["name"] == "지안")
+    assert jian["regular_meds"][0]["medicine"] == "에피펜"
+    assert {g["relation"] for g in jian["guardians"]} == {"엄마", "아빠"}
+    assert jian["allergy_notes"][0]["note"].startswith("아나필락시스")
+
+
+def test_same_scene_two_settings_gives_fewer_interruptions_and_survives_reset():
+    plain = web.Demo("offline")
+    plain.step("scene", "e12b")
+    d = web.Demo("offline")
+    d.set_prefs(FOCUS)
+    d.step("scene", "e12b")
+    focused = phone_alerts(d)
+    assert focused < phone_alerts(plain)
+    assert d.snapshot()["digest_waiting"]            # 12:00·12:30에 모아 드릴 알림이 기다리는 중
+    assert d.log[0]["event"]["type"] == "teacher_prefs"
+    assert d.log[0]["outcomes"][0]["reason_code"] == "prefs_changed"
+    d.step("one")   # 다음 이벤트(13:00)보다 앞선 12:00 모아 보기 시각을 먼저 돈다
+    assert d.log[-1]["event"]["ts"].endswith("12:00:00+09:00")
+    assert d.log[-1]["outcomes"][0]["reason_code"] == "digest"
+    d.reset()       # 처음부터 다시 해도 설정은 그대로 (같은 장면을 이 설정으로 다시 보기)
+    assert d.log[0]["event"]["type"] == "teacher_prefs"
+    assert d.snapshot()["prefs"]["low"] == "lunch"
+    d.step("scene", "e12b")
+    assert phone_alerts(d) == focused
+
+
+def test_baseline_edit_over_http_and_bad_values_refused():
+    demo = web.Demo("offline")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_handler(demo))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    post = lambda path, body: json.loads(urllib.request.urlopen(urllib.request.Request(   # noqa: E731
+        base + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}), timeout=5).read())
+    try:
+        out = post("/api/baseline", {"child": "c06", "guardians": [{"relation": "엄마"}, {"relation": "아빠"},
+                                                                    {"relation": "삼촌", "can_pickup": True}]})
+        siu = next(c for c in out["state"]["children"] if c["id"] == "c06")
+        assert "삼촌" in {g["relation"] for g in siu["guardians"]}
+        out = post("/api/prefs", {"prefs": FOCUS})
+        assert out["state"]["prefs"]["class_time"] == {"start": "10:00", "end": "12:00"}
+        assert "수업 시간: 10:00~12:00 급한 일만 바로" in out["state"]["prefs_summary"]
+        with pytest.raises(urllib.error.HTTPError):
+            post("/api/prefs", {"prefs": {"class_time": {"start": "13:00", "end": "11:00"}}})
+        with pytest.raises(urllib.error.HTTPError):
+            post("/api/baseline", {"child": "c06", "pickup_time": "네시"})
+        assert b"onboard" in urllib.request.urlopen(base + "/teacher").read()
+    finally:
+        srv.shutdown()
+    demo.step("scene", "e11")   # 반 기본값이 판단을 바꾼다: 시우 삼촌은 이제 등록 보호자
+    assert demo.log[-1]["outcomes"][0]["reason_code"] == "ledger_changed"

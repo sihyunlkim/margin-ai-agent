@@ -43,11 +43,12 @@
   .note-frame { width: 100%; height: 100%; border-radius: 18px; overflow: hidden; border: 0; box-shadow: 0 30px 60px -34px rgba(0, 0, 0, .3); background: #f2f2f7; position: relative; }
   .note-frame iframe { border: 0; width: calc(100% / var(--s)); height: calc(100% / var(--s)); transform: scale(var(--s)); transform-origin: 0 0; display: block; }
   .vs { font-size: 13px; color: var(--pencil); margin-bottom: 4px; }
+  .vs.prefs { color: #007aff; font-weight: 600; }
 </style>
 </head>
 <body>
   <div class="score">
-    <div class="side phone-side"><span class="n" id="nAlerts">0</span><span class="t"><b>선생님 폰에 간 알림</b><br><span class="vs" id="nDecide">지금 결정할 일 0건</span></span></div>
+    <div class="side phone-side"><span class="n" id="nAlerts">0</span><span class="t"><b>선생님 폰에 간 알림</b><br><span class="vs" id="nDecide">지금 결정할 일 0건</span><br><span class="vs prefs" id="nPrefs"></span></span></div>
     <div class="side note-side">
       <span class="grp"><span class="n" id="nMsgs">0</span><span class="t"><b>Margin이 읽은 메시지</b><br>카톡·문자·키즈노트·통화</span></span>
       <span class="grp quiet"><span class="n" id="nQuiet">0</span><span class="t"><b>조용히 넘긴 메시지</b><br>넘긴 이유는 모두 기록</span></span>
@@ -67,7 +68,12 @@
       const msgs = s.log.filter(isMsg);
       const quiet = msgs.filter((l) => l.outcomes.every((o) => o.action === "silence" || o.action === "baseline"));
       // 폰 알림 수: 이벤트마다 묶어서 (한 메시지의 연쇄는 한 알림 안에), 결정 카드는 따로
-      const alerts = s.log.filter((l) => l.outcomes.some((o) => o.action === "alert" && o.reason_code !== "awaiting_approval" && o.reason_code !== "handover_memo_drafted")).length;
+      // 선생님 설정으로 미룬 알림(모아 보기)·기록만 한 알림은 세지 않는다. 모아 보기는 한 번으로 센다
+      const held = (o) => o.details && o.details.route && ["digest", "log"].includes(o.details.route.mode);
+      const alerts = s.log.filter((l) => l.outcomes.some((o) => o.action === "alert" && o.reason_code !== "awaiting_approval" && o.reason_code !== "handover_memo_drafted" && !held(o))).length;
+      const p = s.prefs || {};
+      const on = p.med_pickup !== "now" || p.low !== "now" || p.class_time;
+      document.getElementById("nPrefs").textContent = on ? `내 설정: ${[p.class_time ? `수업 ${p.class_time.start}~${p.class_time.end} 급한 일만` : "", p.med_pickup === "hourly" ? "투약·하원 1시간마다" : "", p.low === "log" ? "대체식·공지 기록만" : p.low === "lunch" ? "대체식·공지 12:30" : p.low === "pickup" ? "대체식·공지 15:30" : ""].filter(Boolean).join(" · ")}` : "내 설정: 모두 바로";
       document.getElementById("nAlerts").textContent = alerts;
       document.getElementById("nMsgs").textContent = msgs.length;
       document.getElementById("nQuiet").textContent = quiet.length;

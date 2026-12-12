@@ -83,6 +83,8 @@ const KIND = {
 // ── 알림 만들기: 공책의 판단 기록 → 선생님이 읽을 카드 ──
 const isCascade = (o) => o.reason_code === "cascade_change" || !!(o.details && o.details.cascade);
 const SKIP = new Set(["awaiting_approval", "handover_memo_drafted"]);   // 결정할 일 카드로 보여 준다
+// 선생님 설정으로 미룬 알림(모아 보기)·기록만 한 알림은 그 자리에 카드로 띄우지 않는다 (모아 보기 카드에 함께 나온다)
+const held = (o) => !!(o.details && o.details.route && ["digest", "log"].includes(o.details.route.mode));
 
 function stripRoute(reason) {
   return reason.replace(/^.*?\(교사회의 중\) · /, "").replace(/^교사회의 중이라 .*? · /, "");
@@ -102,6 +104,11 @@ function cardFor(o, l) {
     case "baseline_due_today":
       Object.assign(c, { ico: "sum", ch: "오늘", title: `오늘 할 일 ${d.items ? d.items.length : ""}건`, quote: "어제 연결 전에 받아 둔 것 중 오늘 챙길 일이에요." });
       c.list = (d.items || []).map((i) => `${kidName(i.child_id)} ${i.item} · ${i.content}`);
+      break;
+    case "digest":
+      Object.assign(c, { ico: "sum", ch: "모음", title: `모아 보기 · ${(d.items || []).length}건`, quote: "" });
+      c.list = d.lines || [];
+      c.chips.push(["cover", `${hm(d.slot)}에 모아 드리기로 한 알림 (내 설정)`]);
       break;
     case "handover_return":
       Object.assign(c, { ico: "meet", ch: "회", title: "교사회의 끝 · 그동안 있었던 일" });
@@ -164,6 +171,7 @@ function cardFor(o, l) {
   }
   if (d.handover && d.handover.urgent) c.chips.push(["cover", `${(d.handover.to || "박선생님").split(" ").pop()}께도 바로 알렸어요`]);
   if (d.handover && d.handover.deferred) c.chips.push(["cover", "회의 끝나고 봐도 돼요"]);
+  if (d.route && d.route.mode === "now" && d.route.why) c.chips.push(["red", d.route.why.replace(/ 알려요$/, "").replace(/^수업 시간\([^)]*\)이지만/, "수업 중이지만")]);
   return c;
 }
 
@@ -178,7 +186,7 @@ function buildFeed() {
   for (const l of S.log) {
     let parent = null;
     for (const o of l.outcomes) {
-      if (o.action === "alert" && !SKIP.has(o.reason_code)) {
+      if (o.action === "alert" && !SKIP.has(o.reason_code) && !held(o)) {
         if (isCascade(o) && parent) { parent.also.push(cascadeLine(o)); continue; }
         parent = cardFor(o, l);
         if (isCascade(o)) { parent.title = `${kidName(o.child_id)} ${o.item} · 함께 바뀐 일`; parent.bodyHTML = cascadeLine(o); }
@@ -229,11 +237,14 @@ function render() {
   const j = S.job;
   $("#working").innerHTML = j ? `<div class="working"><span class="spinner"></span><span>${j.event && j.event.sender_name ? `${esc(j.event.sender_name)} 메시지를 ` : "새 메시지를 "}읽는 중이에요${S.agent === "live" ? ` · ${Math.floor(j.elapsed)}초` : ""}</span></div>` : "";
 
+  renderPrefsLine();
   renderDecisions();
   renderFeed(feed);
   $("#quiet").innerHTML = S.log.length ? `<div class="group-title"><span>조용히 넘긴 것</span></div>
     <div class="group"><button class="row-link" id="quietBtn"><span class="ico">${quiet.length}</span><span>오늘 조용히 넘긴 메시지 <em>${quiet.length}개</em></span><i class="chev"></i></button></div>
-    <p class="group-foot">광고, 단톡방, 같은 내용 재전송, 인사처럼 장부가 바뀌지 않는 메시지예요. 넘긴 이유는 모두 기록해 둬요.</p>` : "";
+    <p class="group-foot">광고, 단톡방, 같은 내용 재전송, 인사처럼 장부가 바뀌지 않는 메시지예요. 넘긴 이유는 모두 기록해 둬요.</p>
+    ${S.logged_only ? `<p class="group-foot">내 설정에 따라 급하지 않은 일 <b>${S.logged_only}건</b>은 알림 없이 장부에만 적었어요. ‘오늘’ 탭에서 볼 수 있어요.</p>` : ""}` : "";
+  renderOnboard();
 
   renderToday(today);
   renderDays(today);
@@ -315,6 +326,7 @@ function startEdit(id) {
 
 document.addEventListener("input", (e) => {
   const t = e.target;
+  if (ob && t.closest && t.closest("#onboard") && t.type === "time") ob.prefs = readPrefs($("#onboard"), ob.prefs);
   if (t.dataset.edit) { grow(t); setEdit(+t.dataset.edit, t.value); }
   if (t.dataset.note) {
     grow(t);
@@ -698,6 +710,16 @@ document.addEventListener("click", async (e) => {
   if (t.id === "backdrop" || t.dataset.close !== undefined) return closeSheet();
   if (t.dataset.tab) return switchTab(t.dataset.tab);
   if (t.id === "demoBtn") return demoSheet();
+  if (t.id === "prefsBtn" || t.id === "prefsLineBtn") return prefsSheet();
+  if (t.dataset.preset) return applyPreset(t.dataset.preset, t.dataset.replay !== undefined);
+  if (t.dataset.savePrefs !== undefined) return savePrefs(t.dataset.savePrefs === "replay");
+  if (t.dataset.baseline !== undefined) return baselineSheet();
+  if (t.dataset.child) return childSheet(t.dataset.child);
+  if (t.dataset.saveChild) return saveChild(t.dataset.saveChild);
+  if (t.dataset.addRow) return addListRow(t.dataset.addRow);
+  if (t.dataset.dropRow !== undefined) { t.closest(".list-row").remove(); return; }
+  if (t.dataset.ob) return onboardAction(t.dataset.ob);
+  if (t.dataset.onboardAgain !== undefined) { closeSheet(); ob = { step: 0, prefs: { ...S.prefs } }; obForce = true; return renderOnboard(); }
   if (t.id === "quietBtn") return quietSheet();
   if (t.id === "banner") {
     t.classList.remove("show"); switchTab("alerts");
@@ -720,6 +742,8 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.add) return rowSheet(null, t.dataset.add);
   if (t.dataset.segv !== undefined) {
     t.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", b === t ? "true" : "false"));
+    if (t.parentElement.dataset.seg === "cls") classTimes(t);
+    if (ob && t.closest("#onboard")) ob.prefs = readPrefs($("#onboard"), ob.prefs);
     return;
   }
   if (t.dataset.saveRow !== undefined) return saveRow(t);
@@ -822,6 +846,214 @@ document.addEventListener("pointercancel", endDrag);
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
+// ── 내 알림 설정 · 처음 설정(온보딩) · 반 기본값 ─────────
+// 설정은 알림이 오는 '때'만 바꾼다. 서명 없는 약 보류, 보호자 확인, 보내기 전 승인, 아이 안전 알림은 그대로.
+const MED_OPTS = [["now", "바로"], ["hourly", "1시간마다 모아서"]];
+const LOW_OPTS = [["now", "바로"], ["lunch", "12:30"], ["pickup", "15:30"], ["log", "기록만"]];
+const CLASS_OPTS = [["none", "없음"], ["09:30-11:30", "9:30~11:30"], ["10:00-12:00", "10~12시"], ["custom", "직접"]];
+const PRESETS = {
+  all: { label: "모두 바로", sub: "오는 대로 바로 알려요 (처음 값)", prefs: { med_pickup: "now", low: "now", class_time: null } },
+  focus: { label: "수업 집중", sub: "10~12시엔 급한 일만, 대체식·공지는 12:30에 모아서", prefs: { med_pickup: "now", low: "lunch", class_time: { start: "10:00", end: "12:00" } } },
+  calm: { label: "몰아서 보기", sub: "투약·하원은 1시간마다, 급하지 않은 일은 기록만", prefs: { med_pickup: "hourly", low: "log", class_time: { start: "10:00", end: "12:00" } } },
+};
+const SAFE_NOTE = "설정은 알림이 오는 때만 바꿔요. 모르는 사람 하원·보호자 말 엇갈림·시간 초과 같은 아이 안전 알림은 언제나 바로 가고, 서명 없는 약 보류·보호자 확인·보내기 전 승인도 그대로예요. 시각이 정해진 일은 30분 전을 넘겨 미루지 않아요.";
+let ob = null;          // 온보딩 진행 {step, prefs}
+let obForce = false;    // 설정에서 '처음 설정 다시 보기'
+let obDone = false;     // 이 화면에서 끝냄 (서버 상태가 따라올 때까지)
+
+const classKey = (p) => (p.class_time ? `${p.class_time.start}-${p.class_time.end}` : "none");
+const samePrefs = (a, b) => a.med_pickup === b.med_pickup && a.low === b.low && classKey(a) === classKey(b);
+function prefChips(p) {
+  const out = [];
+  if (p.class_time) out.push(`수업 ${p.class_time.start}~${p.class_time.end} 급한 일만`);
+  if (p.med_pickup === "hourly") out.push("투약·하원 1시간마다");
+  if (p.low !== "now") out.push(p.low === "log" ? "대체식·공지 기록만" : `대체식·공지 ${p.low === "lunch" ? "12:30" : "15:30"}`);
+  return out;
+}
+function presetName(p) { const k = Object.keys(PRESETS).find((k) => samePrefs(PRESETS[k].prefs, p)); return k ? PRESETS[k].label : "직접 고름"; }
+
+function renderPrefsLine() {
+  const p = S.prefs || {};
+  const chips = prefChips(p);
+  const wait = (S.digest_waiting || []).map((w) => `${hm(w.deliver_at)}에 <b>${w.count}건</b>`).join(", ");
+  let html = "";
+  if (S.class_now) html += `<div class="meeting class"><span class="dot"></span><span>수업 중 (${esc(S.class_now.span)}) · 급한 일만 바로 알려요. 나머지는 ${esc(S.class_now.end)}에 모아서</span></div>`;
+  if (chips.length) html += `<button class="prefs-line" id="prefsLineBtn" aria-label="내 알림 설정 바꾸기"><span class="pl-head"><b>내 알림 설정 · ${esc(presetName(p))}</b><i class="chev"></i></span>
+      <span class="pl-chips">${chips.map((c) => `<span>${esc(c)}</span>`).join("")}</span>
+      ${wait ? `<span class="pl-wait">모아 드릴 알림 ${wait} · 놓치지 않게 기다리는 중</span>` : ""}</button>`;
+  $("#prefsLine").innerHTML = html;
+}
+
+function segQ(name, title, sub, opts, cur) {
+  return `<div class="q"><div class="q-title">${esc(title)}</div>${sub ? `<div class="q-sub">${esc(sub)}</div>` : ""}${seg(name, opts, cur)}</div>`;
+}
+function classQ(p) {
+  const k = classKey(p);
+  const cur = k === "none" ? "none" : CLASS_OPTS.some(([v]) => v === k) ? k : "custom";
+  const ct = p.class_time || { start: "10:00", end: "12:00" };
+  return `<div class="q"><div class="q-title">수업 시간에는 급한 일만 받을까요?</div><div class="q-sub">이 시간엔 아이 안전 일만 바로, 나머지는 수업이 끝나면 모아서 드려요.</div>
+    ${seg("cls", CLASS_OPTS, cur)}
+    <div class="cls-times"${cur === "none" ? " hidden" : ""}><label>시작 <input type="time" id="clsStart" value="${esc(ct.start)}"></label><label>끝 <input type="time" id="clsEnd" value="${esc(ct.end)}"></label></div></div>`;
+}
+function classTimes(btn) {
+  const root = btn.closest(".q"), v = btn.dataset.segv, box = root.querySelector(".cls-times");
+  box.hidden = v === "none";
+  if (v !== "none" && v !== "custom") { const [a, b] = v.split("-"); root.querySelector("#clsStart").value = a; root.querySelector("#clsEnd").value = b; }
+}
+function prefsQuestions(p, only) {
+  const qs = {
+    med: segQ("med", "투약·하원·출석이 바뀌면", "결석, 하원 보호자 변경, 투약의뢰서 같은 일이에요.", MED_OPTS, p.med_pickup),
+    low: segQ("low", "대체식·공지 같은 급하지 않은 일은", "정한 시각에 한 번에 모아 드리거나, 알림 없이 장부에만 적어요.", LOW_OPTS, p.low),
+    cls: classQ(p),
+  };
+  return (only ? [only] : ["med", "low", "cls"]).map((k) => qs[k]).join("");
+}
+function readPrefs(root, base) {
+  const val = (n) => (root.querySelector(`[data-seg="${n}"] [aria-checked="true"]`) || {}).dataset?.segv;
+  const out = { ...base };
+  if (val("med")) out.med_pickup = val("med");
+  if (val("low")) out.low = val("low");
+  const c = val("cls");
+  if (c) out.class_time = c === "none" ? null : { start: root.querySelector("#clsStart").value, end: root.querySelector("#clsEnd").value };
+  return out;
+}
+
+function prefsSheet() {
+  const p = S.prefs;
+  openSheet(`<div class="sheet-head"><button class="nav-btn" data-close>취소</button><h2>내 알림 설정</h2><button class="nav-btn right" data-save-prefs>저장</button></div>
+    <div class="sheet-body prefs-sheet">
+      <div class="group-title"><span>빠르게 고르기</span></div>
+      <div class="group reasons">${Object.entries(PRESETS).map(([k, x]) => `<button class="reason" data-preset="${k}" aria-checked="${samePrefs(x.prefs, p)}"><span>${esc(x.label)}<br><small>${esc(x.sub)}</small></span><i class="check"></i></button>`).join("")}</div>
+      <div class="group-title"><span>직접 고르기</span></div>
+      <div class="group qs" id="prefsForm">${prefsQuestions(p)}</div>
+      <p class="form-note safe">${esc(SAFE_NOTE)}</p>
+      <button class="confirm" data-save-prefs="replay">저장하고 이 설정으로 처음부터 다시 보기</button>
+      <div class="group-title"><span>우리 반</span></div>
+      <div class="group"><button class="row-link" data-baseline><span class="ico">반</span><span>반 기본값 <em>아이 ${S.children.length}명 · 보호자·알레르기·하원 시각</em></span><i class="chev"></i></button>
+        <button class="row-link" data-onboard-again><span class="ico">↺</span><span>처음 설정 다시 보기</span><i class="chev"></i></button></div>
+    </div>`);
+}
+async function applyPreset(k) {
+  closeSheet();
+  const r = await act("/api/prefs", { prefs: PRESETS[k].prefs });
+  if (r) hud(`${PRESETS[k].label}로 바꿨어요`);
+}
+async function savePrefs(replay) {
+  const p = readPrefs($("#prefsForm"), S.prefs);
+  if (p.class_time && !(p.class_time.start < p.class_time.end)) { hud("수업 시간을 다시 확인해 주세요", "no"); return; }
+  closeSheet();
+  const r = await act("/api/prefs", { prefs: { med_pickup: p.med_pickup, low: p.low, class_time: p.class_time } });
+  if (!r) return;
+  if (replay) { seen = null; await act("/api/reset", {}); hud("이 설정으로 처음부터 · 데모에서 재생해 보세요"); }
+  else hud("저장했어요 · 지금부터 적용돼요");
+}
+
+// ── 반 기본값 (아이마다: 하원 시각, 등록 보호자, 알레르기, 정기 투약) ──
+function kidSummary(c) {
+  const g = (c.guardians || []).filter((x) => x.can_pickup).map((x) => x.relation).join("·") || "등록 보호자 없음";
+  const a = (c.allergies || []).join("·");
+  const m = (c.regular_meds || []).map((x) => x.medicine).join("·");
+  return `하원 ${esc(c.pickup_time)} · ${esc(g)}${a ? ` · <span class="al">${esc(a)} 알레르기</span>` : ""}${m ? ` · 약 ${esc(m)}` : ""}`;
+}
+function kidRows() {
+  return S.children.map((c) => `<button class="row-link kid" data-child="${esc(c.id)}"><span class="ico">${esc(c.name.slice(0, 1))}</span><span><b>${esc(c.name)}</b><em>${kidSummary(c).replace(/^하원/, "하원")}</em></span><i class="chev"></i></button>`).join("");
+}
+function baselineSheet() {
+  openSheet(`<div class="sheet-head"><span></span><h2>반 기본값</h2><button class="nav-btn right" data-close>완료</button></div>
+    <div class="sheet-body"><p class="lead">Margin이 판단할 때 기준으로 삼는 우리 반 정보예요. 아이를 누르면 고칠 수 있고, 고친 내용은 장부 기록에 남아요.</p>
+    <div class="group kids">${kidRows()}</div></div>`);
+}
+const LISTS = {
+  guardians: { title: "등록 보호자", note: "여기 없는 사람이 데리러 오면 지금처럼 보호자께 먼저 확인해요.", blank: { relation: "", can_pickup: true },
+    row: (x) => `<input type="text" data-f="relation" placeholder="관계 (예: 할머니)" value="${esc(x.relation)}"><label class="tg"><input type="checkbox" data-f="can_pickup"${x.can_pickup ? " checked" : ""}>하원</label>` },
+  allergies: { title: "알레르기", note: "", blank: { allergen: "", note: "" },
+    row: (x) => `<input type="text" data-f="allergen" placeholder="예: 땅콩" value="${esc(x.allergen)}"><input type="text" data-f="note" placeholder="메모" value="${esc(x.note)}">` },
+  regular_meds: { title: "정기 투약", note: "정기 투약도 서명된 투약의뢰서가 있어야 그날 투약 리스트에 올라가요.", blank: { medicine: "", dose: "", time: "", note: "" },
+    row: (x) => `<input type="text" data-f="medicine" placeholder="약 이름" value="${esc(x.medicine)}"><input type="text" data-f="dose" placeholder="용량" value="${esc(x.dose)}"><input type="text" data-f="time" placeholder="시각" value="${esc(x.time)}"><input type="text" data-f="note" placeholder="메모" value="${esc(x.note)}">` },
+};
+const listRow = (k, x) => `<div class="list-row">${LISTS[k].row(x)}<button class="drop" data-drop-row aria-label="빼기">−</button></div>`;
+function childSheet(id) {
+  const c = S.children.find((x) => x.id === id);
+  if (!c) return;
+  const data = { guardians: c.guardians || [], allergies: c.allergy_notes || [], regular_meds: c.regular_meds || [] };
+  openSheet(`<div class="sheet-head"><button class="nav-btn" data-close>취소</button><h2>${esc(c.name)} 기본값</h2><button class="nav-btn right" data-save-child="${esc(c.id)}">저장</button></div>
+    <div class="sheet-body edit-sheet base-sheet">
+      <div class="group form"><label class="form-row"><span>평소 하원 시각</span><input type="time" id="bPickup" value="${esc(c.pickup_time)}"></label></div>
+      ${Object.entries(LISTS).map(([k, L]) => `<div class="group-title"><span>${L.title}</span></div>
+        <div class="group form list" data-list="${k}">${data[k].map((x) => listRow(k, x)).join("")}</div>
+        <button class="rem-add small" data-add-row="${k}"><span class="plus" aria-hidden="true"></span>${L.title} 추가</button>
+        ${L.note ? `<p class="form-note">${esc(L.note)}</p>` : ""}`).join("")}
+    </div>`);
+}
+function addListRow(k) {
+  const box = document.querySelector(`[data-list="${k}"]`);
+  box.insertAdjacentHTML("beforeend", listRow(k, LISTS[k].blank));
+  box.lastElementChild.querySelector("input").focus();
+}
+async function saveChild(id) {
+  const body = { child: id, pickup_time: $("#bPickup").value };
+  for (const k of Object.keys(LISTS)) {
+    body[k] = [...document.querySelectorAll(`[data-list="${k}"] .list-row`)].map((row) => {
+      const o = {};
+      row.querySelectorAll("[data-f]").forEach((i) => (o[i.dataset.f] = i.type === "checkbox" ? i.checked : i.value.trim()));
+      return o;
+    }).filter((o) => Object.values(o).some((v) => typeof v === "string" && v));
+  }
+  closeSheet();
+  const r = await act("/api/baseline", body);
+  if (!r) return;
+  const rec = S.log.slice(r.from_seq).flatMap((l) => l.outcomes).find((o) => o.reason_code.startsWith("baseline_"));
+  hud(rec && rec.reason_code === "baseline_changed" ? "기본값을 고쳤어요 · 장부에 기록" : "바뀐 것이 없어요");
+}
+
+// ── 처음 설정 (온보딩): 인사 → 질문 3개 → 반 기본값 확인 → 시작 ──
+const OB_STEPS = ["hello", "med", "low", "cls", "kids", "done"];
+function renderOnboard() {
+  const el = $("#onboard");
+  const want = S && S.prefs && ((!S.prefs.onboarded && !obDone) || obForce);
+  if (!want) { el.hidden = true; ob = null; return; }
+  if (!ob) ob = { step: 0, prefs: { ...S.prefs } };
+  if (el.contains(document.activeElement) && document.activeElement.matches("input")) return;   // 시각 입력 중
+  const step = OB_STEPS[ob.step], n = OB_STEPS.length - 2;
+  const dots = `<div class="ob-dots">${OB_STEPS.slice(1, -1).map((_, i) => `<i class="${i < ob.step ? "on" : ""}"></i>`).join("")}</div>`;
+  const nav = (next, label = "다음") => `<div class="ob-foot">${ob.step > 0 ? `<button class="nav-btn" data-ob="back">이전</button>` : "<span></span>"}<button class="confirm" data-ob="${next}">${label}</button></div>`;
+  let body = "";
+  if (step === "hello") {
+    body = `<div class="ob-hero"><img src="/icons/icon-192.png" alt=""><h1 id="obTitle">햇살반 선생님,<br>반가워요</h1>
+      <p>Margin은 카톡·문자·키즈노트를 대신 읽고, 장부가 바뀌는 것만 알려 드려요. 시작하기 전에 <b>세 가지</b>만 정할게요.</p></div>
+      <div class="ob-foot"><button class="nav-btn" data-ob="skip">나중에</button><button class="confirm" data-ob="next">시작하기</button></div>`;
+  } else if (["med", "low", "cls"].includes(step)) {
+    body = `${dots}<h1 id="obTitle" class="ob-q">${ob.step}/${n - 1} · 알림 받는 법</h1><div class="group qs">${prefsQuestions(ob.prefs, step)}</div>
+      <p class="form-note safe">${step === "cls" ? esc(SAFE_NOTE) : "나중에 설정에서 언제든 바꿀 수 있어요."}</p>${nav("next")}`;
+  } else if (step === "kids") {
+    body = `${dots}<h1 id="obTitle" class="ob-q">우리 반 기본값 확인</h1><p class="ob-lead">원에 등록된 정보로 채워 뒀어요. 다르면 아이를 눌러 고쳐 주세요. 하원 보호자·알레르기·정기 투약·하원 시각은 Margin이 판단하는 기준이 돼요.</p>
+      <div class="group kids">${kidRows()}</div>${nav("next", "이대로 맞아요")}`;
+  } else {
+    body = `<div class="ob-hero"><h1 id="obTitle">준비됐어요</h1><div class="group summary-list">${["투약·하원·출석 변경: " + MED_OPTS.find(([v]) => v === ob.prefs.med_pickup)[1],
+      "대체식·공지: " + { now: "바로", lunch: "12:30에 모아서", pickup: "15:30에 모아서", log: "알림 없이 기록만" }[ob.prefs.low],
+      "수업 시간: " + (ob.prefs.class_time ? `${ob.prefs.class_time.start}~${ob.prefs.class_time.end} 급한 일만` : "따로 정하지 않음"),
+      `반 기본값: 아이 ${S.children.length}명 확인`].map((x) => `<div class="sum-row">${esc(x)}</div>`).join("")}</div>
+      <p>${esc(SAFE_NOTE)}</p></div>${nav("finish", "Margin 시작하기")}`;
+  }
+  el.innerHTML = `<div class="ob-card">${body}</div>`;
+  el.hidden = false;
+}
+async function onboardAction(a) {
+  if (a === "back") { ob.prefs = readPrefs($("#onboard"), ob.prefs); ob.step = Math.max(0, ob.step - 1); return renderOnboard(); }
+  if (a === "next") {
+    ob.prefs = readPrefs($("#onboard"), ob.prefs);
+    if (ob.prefs.class_time && !(ob.prefs.class_time.start < ob.prefs.class_time.end)) { hud("수업 시간을 다시 확인해 주세요", "no"); return; }
+    ob.step += 1; return renderOnboard();
+  }
+  const prefs = a === "skip" ? { onboarded: true }
+    : { med_pickup: ob.prefs.med_pickup, low: ob.prefs.low, class_time: ob.prefs.class_time, onboarded: true };
+  obDone = true; obForce = false;
+  $("#onboard").hidden = true;
+  if (a === "finish") await act("/api/baseline", { confirm: true });
+  const r = await act("/api/prefs", { prefs });
+  if (r && a === "finish") hud("설정을 저장했어요 · 데모에서 하루를 재생해 보세요");
 }
 
 api("/api/state").then((s) => { S = s; render(); poll(); }).catch((e) => hud(e.message, "no"));

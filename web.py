@@ -92,7 +92,8 @@ def rules_text(ev: dict) -> str:
         from margin import rules
         return rules.render_med_form(ev["form"])
     return {"teacher_decision": "선생님 결정", "teacher_action": "선생님 체크", "teacher_edit": "선생님 수동 수정", "teacher_undo": "선생님 되돌림",
-            "teacher_med_form": "선생님 의뢰서 확인", "tick": "시각 확인",
+            "teacher_med_form": "선생님 의뢰서 확인", "teacher_prefs": "선생님 알림 설정",
+            "teacher_baseline": "반 기본값", "tick": "시각 확인",
             "connect": "연결"}.get(ev["type"], ev["type"])
 
 
@@ -312,8 +313,12 @@ class Demo:
             self.log: list[dict] = []
             self.n = 0
             self.undone: set[str] = set()   # 이미 되돌린 선생님 일 (두 번 되돌리지 않게)
+            self.setup: list[dict] = getattr(self, "setup", [])   # 온보딩·설정·반 기본값: 처음부터 다시 해도 유지
             self.epoch = getattr(self, "epoch", 0) + 1   # 화면들이 같은 판을 보고 있는지 (공책·선생님 폰 동기화)
             self.clock = self.queue[0]["ts"]
+            for body in self.setup:   # 선생님이 정해 둔 설정을 새 판의 처음에 다시 적용한다 (장면을 다른 설정으로 다시 보기)
+                self.n += 1
+                self._process({**body, "id": f"setup{self.n}", "ts": self.clock}, origin="teacher")
 
     def _record(self, ev: dict, outs, steps, origin: str):
         contact = self.store.find_contact(ev.get("sender"))
@@ -341,8 +346,15 @@ class Demo:
         return outs
 
     def _next(self):
-        """큐에서 다음 이벤트 하나를 처리한다. '내가 직접 결정' 모드면 대본의 선생님 결정은 건너뛴다."""
+        """큐에서 다음 이벤트 하나를 처리한다. '내가 직접 결정' 모드면 대본의 선생님 결정은 건너뛴다.
+        선생님 설정으로 미뤄 둔 알림의 '모아 보기' 시각이 다음 이벤트보다 앞이면, 그 시각에 시계를 먼저 한 번 돌린다."""
+        from margin import prefs
         while self.queue:
+            due = prefs.next_due(self.store) if self.store.get_state("connected_at") else None
+            if due and self.clock <= due < self.queue[0]["ts"]:
+                self.n += 1
+                ev = {"id": f"digest{self.n}", "ts": due, "type": "tick"}
+                return ev, self._process(ev, origin="digest")
             ev = self.queue.pop(0)
             if ev["type"] == "teacher_decision" and self.decisions == "manual":
                 self.clock = max(self.clock, ev["ts"])
@@ -510,6 +522,50 @@ class Demo:
             self._process(ev, origin="teacher")
             return {"from_seq": first_seq}
 
+    # ------------------------------------------------------------------ 온보딩 · 알림 설정 · 반 기본값
+    def set_prefs(self, p: dict) -> dict:
+        """알림 설정 (온보딩 포함). 장부의 결정 기록에 남고, 처음부터 다시 재생해도 유지된다."""
+        from margin import prefs
+        with self.lock:
+            p = {k: v for k, v in (p or {}).items() if k in prefs.DEFAULTS}
+            prefs.normalize({**prefs.load(self.store), **p})   # 잘못된 값은 기록 전에 막는다
+            self._remember({"type": "teacher_prefs", "prefs": p})
+            return self._teacher_event({"type": "teacher_prefs", "prefs": p})
+
+    def set_baseline(self, body: dict) -> dict:
+        """반 기본값: {"confirm": true} 전체 확인, 또는 {"child", "pickup_time"?, "guardians"?, "allergies"?, "regular_meds"?}."""
+        with self.lock:
+            if body.get("confirm"):
+                ev = {"type": "teacher_baseline", "confirm": True}
+            else:
+                if not body.get("child") or not self.store.child(body["child"]):
+                    raise ValueError("아이를 골라 주세요")
+                ev = {"type": "teacher_baseline", "child": self.store.child(body["child"])["id"]}
+                for k in ("pickup_time", "guardians", "allergies", "regular_meds"):
+                    if k in body:
+                        ev[k] = body[k]
+                if "pickup_time" in ev and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(ev["pickup_time"])):
+                    raise ValueError("하원 시각은 16:00 처럼 적어 주세요")
+            self._remember(ev)
+            return self._teacher_event(ev)
+
+    def _remember(self, body: dict) -> None:
+        if body.get("type") == "teacher_prefs":   # 설정은 마지막 것만 남기면 된다 (반 기본값은 아이마다 쌓인다)
+            merged = {}
+            for b in self.setup:
+                if b["type"] == "teacher_prefs":
+                    merged.update(b["prefs"])
+            merged.update(body["prefs"])
+            self.setup = [b for b in self.setup if b["type"] != "teacher_prefs"] + [{"type": "teacher_prefs", "prefs": merged}]
+        else:
+            self.setup.append(body)
+
+    def _teacher_event(self, body: dict) -> dict:
+        self.n += 1
+        first_seq = len(self.log)
+        self._process({**body, "id": f"web{self.n}", "ts": self.clock}, origin="teacher")
+        return {"from_seq": first_seq}
+
     UNDOABLE = ("teacher_action", "teacher_edit", "teacher_decision", "teacher_med_form")
 
     def undo(self, event_id: str | None = None, ledger_id: int | None = None) -> dict:
@@ -557,12 +613,19 @@ class Demo:
             return {"from_seq": first_seq, "queued": False}
 
     def snapshot(self) -> dict:
+        from margin import prefs
         from margin.guards import med_form_for, med_needs_form
         from margin.rules import med_hint
         with self.lock:
             st = self.store
+            p = prefs.load(st)
+            waiting: dict[str, int] = {}
+            for d in prefs.pending(st):
+                at = d["details"]["route"]["deliver_at"]
+                waiting[at] = waiting.get(at, 0) + 1
             kids = {c["id"]: c for c in st.children()}
             allergies = {cid: [a["allergen"] for a in st.allergies(cid)] for cid in kids}
+            base = {cid: st.baseline(cid) for cid in kids}   # 반 기본값 (온보딩·설정 화면)
             ledger = st.read_ledger()
             for r in ledger:
                 if med_needs_form(st, r):   # 폰: 동그라미를 누르면 체크 대신 '서명된 의뢰서를 받았나요?'
@@ -588,7 +651,13 @@ class Demo:
                 "remaining": len(self.queue), "meeting": _meeting_badge(st, self.clock),
                 "next": {"id": nxt["id"], "ts": nxt["ts"], "type": nxt["type"]} if nxt else None,
                 "children": [{"id": c["id"], "name": c["name"], "pickup_time": c["pickup_time"],
-                              "allergies": allergies[c["id"]]} for c in kids.values()],
+                              "allergies": allergies[c["id"]], "guardians": base[c["id"]]["guardians"],
+                              "regular_meds": base[c["id"]]["regular_meds"],
+                              "allergy_notes": base[c["id"]]["allergies"]} for c in kids.values()],
+                "prefs": p, "prefs_summary": prefs.describe(p),
+                "class_now": {"span": prefs.class_span(p), "end": p["class_time"]["end"]} if prefs.in_class(p, self.clock) else None,
+                "digest_waiting": [{"deliver_at": k, "count": n} for k, n in sorted(waiting.items())],
+                "logged_only": len(prefs.logged_only(st, self.clock[:10])),
                 "items": ITEMS, "ledger": ledger, "drafts": drafts, "log": self.log,
                 "sent": st.sent_snapshots(), "scenes": SCENES, "inject_examples": INJECT_EXAMPLES,
                 "contacts": [dict(r) for r in st.conn.execute(
@@ -666,7 +735,8 @@ def make_handler(demo: Demo):
             label = {"/api/step": "판단하는 중", "/api/decide": "선생님 결정을 반영하는 중",
                      "/api/inject": "끼워 넣은 메시지를 판단하는 중",
                      "/api/check": "할 일을 체크하는 중", "/api/med_form": "의뢰서를 확인하는 중", "/api/edit": "장부를 고치는 중",
-                     "/api/undo": "되돌리는 중"}.get(path)
+                     "/api/undo": "되돌리는 중", "/api/prefs": "알림 설정을 바꾸는 중",
+                     "/api/baseline": "반 기본값을 바꾸는 중"}.get(path)
             try:
                 if path == "/api/step":
                     return self._job(lambda: demo.step(body.get("mode", "one"), body.get("until")), label)
@@ -678,6 +748,10 @@ def make_handler(demo: Demo):
                 elif path == "/api/undo":
                     lid = body.get("ledger_id")
                     return self._job(lambda: demo.undo(body.get("event_id"), int(lid) if lid is not None else None), label)
+                elif path == "/api/prefs":
+                    return self._job(lambda: demo.set_prefs(body.get("prefs") or {}), label)
+                elif path == "/api/baseline":
+                    return self._job(lambda: demo.set_baseline(body), label)
                 elif path == "/api/med_form":
                     return self._job(lambda: demo.confirm_med_form(body), label)
                 elif path == "/api/check":
