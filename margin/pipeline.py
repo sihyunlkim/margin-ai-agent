@@ -97,7 +97,8 @@ def ledger_outcome(store: Store, event_id: str, ts: str, ch: dict, res: dict, mo
         p = res["proposed"]
         details.update({"proposed": p["content"], "proposed_status": p["status"], "teacher": row["content"]})
         return Outcome(event_id, ts, ALERT if mode != BASELINE else mode, "teacher_edit_conflict",
-                       f"선생님이 직접 고친 내용과 새 메시지가 달라요 → 덮어쓰지 않고 확인 요청: {lb} · "
+                       f"{'선생님이 직접 고친 내용과' if row.get('source') == 'teacher' else '이미 먹인 약과'} "
+                       f"새 메시지가 달라요 → 덮어쓰지 않고 확인 요청: {lb} · "
                        f"선생님: {row['content']} ({row['status']}) / 새 메시지: {p['content']} ({p['status']})",
                        *where, details)
     if res["result"] == "no_change":
@@ -518,7 +519,8 @@ class Pipeline:
             return [Outcome(ev["id"], ts, SILENCE, "already_done", f"이미 완료로 기록된 일: {child} {item}",
                             res["after"]["child_id"], date, item, res["ledger_id"])]
         who = f"{ev['by']} 기록" if ev.get("by") else "선생님 기록"
-        outs = [Outcome(ev["id"], ts, RECORD, "teacher_marked_done", f"{who}: {child} {item} 완료",
+        outs = [Outcome(ev["id"], ts, RECORD, "teacher_marked_done", f"{who}: {child} {item} 완료"
+                        + (" (예정보다 이른 시각임을 확인하고 체크)" if ev.get("early_confirmed") else ""),
                         res["after"]["child_id"], date, item, res["ledger_id"])]
         if item == "투약" and self.connected:
             # 체크 = 투약 완료 기록 → 투약보고서 초안 (고정 양식, LLM 없음) → 선생님 승인 후 전송

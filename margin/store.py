@@ -233,7 +233,7 @@ class Store:
         """장부 한 줄을 만들거나 고친다.
 
         source: None = 메시지·에이전트, 'teacher' = 선생님 수동 수정, 'teacher_check'/'approved' = 선생님 체크·승인한 전송.
-        선생님이 직접 고친 줄('teacher')은 메시지·에이전트가 바꾸지 못한다 → teacher_conflict (줄은 그대로, 확인 요청).
+        선생님이 직접 고친 줄('teacher')과 이미 먹인 약(투약 완료)은 메시지·에이전트가 바꾸지 못한다 → teacher_conflict (줄은 그대로, 확인 요청).
 
         result:
           created            새 줄
@@ -252,9 +252,13 @@ class Store:
                 raise EvidenceError(f"근거 인용이 원문 {evidence_event_id}에 글자 그대로 없음: {evidence_quote!r}")
 
         before = self._row(child_id, date, item, key)
+        given = item == "투약" and before is not None and before["status"] == "완료"
         if before is None:
             result = "created"
-        elif source is None and before.get("source") == "teacher" and \
+        elif source is None and given and status != "취소됨" and (before["content"], before["deadline"]) == (content, deadline):
+            # 이미 먹인 약의 의뢰서가 다시 옴 → 할 일로 되살리지 않는다 (두 번 먹이지 않게)
+            return {"result": "no_change", "ledger_id": before["id"], "before": before, "after": before}
+        elif source is None and (given or before.get("source") == "teacher") and \
                 (before["content"], before["status"], before["deadline"]) != (content, status, deadline):
             return {"result": "teacher_conflict", "ledger_id": before["id"], "before": before, "after": before,
                     "proposed": {"content": content, "status": status, "deadline": deadline}}

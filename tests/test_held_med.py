@@ -158,3 +158,41 @@ def test_http_route(held):
         assert med(d, "지안")["status"] == "예정"
     finally:
         srv.shutdown()
+
+
+# ------------------------------------------------------------------ 이미 먹인 약
+def _form_event(i, child, sender, **form):
+    return {"id": i, "ts": f"{D1}T13:30:00+09:00", "type": "med_form", "channel": "kidsnote", "sender": sender,
+            "form": {"child": child, "date": D1, "times": ["13:00"], "count": 1, "signature": True, **form}}
+
+
+def test_a_form_sent_again_never_reopens_a_given_med():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14")   # 13:02 서아 해열시럽 먹임
+    again = _form_event("r1", "서아", "kn:c01-mom", medicine="해열시럽", dose="5ml", storage="실온", count=2)
+    assert [o.reason_code for o in d.pipe.process(again)] == ["ledger_unchanged"]
+    assert med(d, "서아")["status"] == "완료"
+    other = _form_event("r2", "서아", "kn:c01-mom", medicine="해열시럽", dose="7ml", storage="실온")
+    out = d.pipe.process(other)[0]   # 용량이 다르면 조용히 넘기지도, 덮어쓰지도 않는다
+    assert out.reason_code == "teacher_edit_conflict" and "이미 먹인 약" in out.reason
+    assert (med(d, "서아")["status"], med(d, "서아")["content"]) == ("완료", "해열시럽 5ml 13:00 (실온)")
+
+
+def test_signed_form_arriving_after_paper_one_was_used_is_quiet():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e19")
+    lid = med(d, "은우", D2)["id"]
+    d.confirm_med_form({"ledger_id": lid, "medicine": "기침시럽", "dose": "3ml", "time": "12:30", "storage": "냉장"})
+    d.check(lid, confirmed=True)
+    d.step("scene", "e22")   # 같은 내용의 서명된 키즈노트 의뢰서
+    assert last_codes(d) == ["ledger_unchanged"] and med(d, "은우", D2)["status"] == "완료"
+
+
+def test_no_form_request_for_a_med_the_teacher_already_gave():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e33a")
+    row = med(d, "지안", "2026-12-16")
+    d.confirm_med_form({"ledger_id": row["id"], **FORM})
+    d.check(row["id"], confirmed=True)
+    d.step("scene", "e35a")   # "해열제는 낮잠 자기 전에 먹여 주세요"
+    assert last_codes(d) == ["teacher_edit_conflict"] and med(d, "지안", "2026-12-16")["status"] == "완료"

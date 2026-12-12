@@ -58,9 +58,12 @@
 <script>
   // 위의 숫자: 시작부터 지금까지 (공책·폰과 같은 서버 상태)
   const isMsg = (l) => l.event.type === "message" || l.event.type === "med_form";
+  let build = null;
   async function tick() {
     try {
       const s = await (await fetch("/api/state")).json();
+      if (build && s.build !== build) location.reload();   // 서버가 새 버전으로 다시 켜짐
+      build = s.build;
       const msgs = s.log.filter(isMsg);
       const quiet = msgs.filter((l) => l.outcomes.every((o) => o.action === "silence" || o.action === "baseline"));
       // 폰 알림 수: 이벤트마다 묶어서 (한 메시지의 연쇄는 한 알림 안에), 결정 카드는 따로
