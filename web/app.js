@@ -259,13 +259,19 @@ function leftHTML(l) {
     return `<div class="meta">${time}<span class="who">선생님 (폰에서 되돌림)</span></div>
       <div class="bubble teacher">실행 취소 · ${esc(what)}${g.ts ? ` (${hm(g.ts)}에 한 일)` : ""}</div>`;
   }
+  if (t === "teacher_prefs") {
+    return `<div class="meta">${time}<span class="who">선생님 (폰에서 알림 설정)</span></div><div class="bubble teacher">알림 설정 ${ev.prefs && ev.prefs.onboarded && Object.keys(ev.prefs).length === 1 ? "건너뜀 (처음 값 그대로)" : "바꿈"}</div>`;
+  }
+  if (t === "teacher_baseline") {
+    return `<div class="meta">${time}<span class="who">선생님 (폰에서 반 기본값)</span></div><div class="bubble teacher">${ev.confirm ? "반 기본값 확인" : `${esc(kid(ev.child))} 기본값 고침`}</div>`;
+  }
   if (t === "teacher_sent") {
     return `<div class="meta">${time}<span class="who">선생님이 직접 보냄</span></div><div class="bubble teacher">${esc(ev.recipient)} ← ${esc(ev.content)}</div>`;
   }
   if (t === "connect") {
     return `<div class="meta">${time}</div><div class="system-line"><b>선생님이 Margin을 연결함.</b> 이 전의 이력은 알림 없이 장부에만 넣었어요.</div>`;
   }
-  if (t === "tick") return `<div class="meta">${time}<span>시각 확인</span></div>`;
+  if (t === "tick") return `<div class="meta">${time}<span>${l.origin === "digest" ? "모아 보기 시각" : "시각 확인"}</span></div>`;
   return `<div class="meta">${time}<span>${esc(t)}</span></div>`;
 }
 
@@ -306,6 +312,11 @@ function noteHTML(o) {
     const h = d.handover;
     body = h.urgent ? `<b>교사회의 중이라 ${esc(h.to)}께 바로 알렸어요</b><span class="why">${esc(h.original)}</span>`
                     : `교사회의 중이라 끝나고 모아 드려요<span class="why">${esc(h.original.split(" — ")[0])}</span>`;
+  } else if (o.reason_code === "digest" && d.lines) {
+    body = `<b>모아 보기</b> · 선생님 설정대로 ${hm(d.slot)}에 ${d.lines.length}건을 한 번에 알렸어요<span class="why">${d.lines.map(esc).join("<br>")}</span>`;
+  } else if ((o.reason_code === "prefs_changed" || o.reason_code === "baseline_changed") && d.changes) {
+    body = `<b>${o.reason_code === "prefs_changed" ? "선생님 알림 설정" : `반 기본값 · ${esc(kid(o.child_id))}`}</b> · 장부 기록
+      <span class="why">${(d.changes.length ? d.changes : d.summary || []).map(esc).join("<br>")}${o.reason_code === "prefs_changed" ? "<br>아이 안전 알림, 서명 없는 약 보류, 보호자 확인, 보내기 전 승인은 그대로" : ""}</span>`;
   } else if (o.reason_code === "baseline_due_today" && d.items) {
     body = `아침 요약 · 연결 전에 들어온 것 중 오늘 할 일 ${d.items.length}건<span class="why">${d.items.map((i) => `${esc(kid(i.child_id))} ${esc(i.item)}: ${esc(i.content)}`).join("<br>")}</span>`;
   } else if (o.reason_code === "guardian_conflict" && d.earlier) {
@@ -346,6 +357,8 @@ function noteHTML(o) {
   } else {
     body = esc(o.reason);
   }
+  const r = d.route;
+  if (r) body = `<span class="route ${esc(r.mode)}">${r.mode === "digest" ? `모아 보기 ${hm(r.deliver_at)}` : r.mode === "log" ? "기록만" : "바로"} · ${esc(r.why)}</span>` + body;
   return `<div class="note ${k}"${data}><span class="tag">${k === "handover" ? esc(d.handover.to.split(" ").pop()) + "께" : TAG[k] || esc(o.action)}</span>${body}</div>`;
 }
 

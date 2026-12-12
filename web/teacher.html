@@ -29,7 +29,7 @@
 <header class="nav" id="nav">
   <button class="nav-btn left" id="demoBtn" aria-haspopup="dialog">데모</button>
   <span class="nav-title" id="navTitle">알림</span>
-  <span class="nav-btn right" id="liveDot" hidden><span class="spinner"></span></span>
+  <span class="nav-right"><span id="liveDot" hidden><span class="spinner"></span></span><button class="nav-btn" id="prefsBtn" aria-haspopup="dialog">설정</button></span>
 </header>
 
 <main class="scroller" id="scroller">
@@ -40,6 +40,7 @@
     </div>
     <div id="meeting"></div>
     <div id="summary"></div>
+    <div id="prefsLine"></div>
     <div id="working"></div>
     <div id="decisions"></div>
     <div id="feed"></div>
@@ -78,6 +79,7 @@
   </button>
 </nav>
 
+<div class="onboard" id="onboard" role="dialog" aria-modal="true" aria-labelledby="obTitle" hidden></div>
 <div class="sheet-backdrop" id="backdrop" hidden></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
