@@ -345,3 +345,113 @@ def test_manual_delete_keeps_the_row_as_cancelled():
     r = d.edit_row({"op": "delete", "ledger_id": att["id"]})
     assert _row(d, att["id"])["status"] == "취소됨"
     assert "teacher_manual_delete" in _codes(d, r["from_seq"])
+
+
+# ── 되돌리기 (실행 취소) ─────────────────────────────────────────
+def test_unchecking_a_med_reverts_it_and_withdraws_the_report_draft():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14a")
+    seo = _find(d, "서아", "2026-12-14", "투약")
+    before = _row(d, seo["id"])
+    d.check(seo["id"])
+    dr = next(x for x in d.store.drafts(status="초안") if x["kind"] == "투약보고서" and x["ledger_id"] == seo["id"])
+    r = d.undo(ledger_id=seo["id"])                       # 체크된 동그라미를 다시 누름
+    row = _row(d, seo["id"])
+    assert (row["status"], row["content"]) == (before["status"], before["content"])
+    assert d.store.draft(dr["id"])["status"] == "취소됨"   # 아직 안 보낸 투약보고서 초안은 회수
+    out = d.log[-1]["outcomes"][0]
+    assert out["reason_code"] == "teacher_undo" and out["details"]["withdrawn"] == [dr["id"]]
+    assert out["details"]["restored"][0]["to_status"] == before["status"]
+    assert d.log[-1]["event"]["type"] == "teacher_undo" and _codes(d, r["from_seq"]) == ["teacher_undo"]
+    d.check(seo["id"])                                    # 다시 체크할 수 있다 (거절 기록이 남지 않음)
+    assert _row(d, seo["id"])["status"] == "완료"
+    assert "awaiting_approval" in _codes(d, len(d.log) - 1)
+
+
+def test_undo_restores_an_edit_an_add_and_a_delete():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14a")
+    siu = _find(d, "시우", "2026-12-14", "하원")
+    before = _row(d, siu["id"])
+    r = d.edit_row({"op": "update", "ledger_id": siu["id"], "content": "아빠 인계", "time": "16:30"})
+    d.undo(event_id=d.log[r["from_seq"]]["event"]["id"])
+    row = _row(d, siu["id"])
+    assert (row["content"], row["deadline"], row["source"]) == (before["content"], before["deadline"], before["source"])
+
+    n = len(d.snapshot()["ledger"])
+    r = d.edit_row({"op": "add", "child": "도윤", "date": "2026-12-15", "item": "일반업무", "content": "낮잠 이불"})
+    assert len(d.snapshot()["ledger"]) == n + 1
+    d.undo(event_id=d.log[r["from_seq"]]["event"]["id"])
+    assert len(d.snapshot()["ledger"]) == n                # 추가를 되돌리면 줄이 없어진다
+    assert "줄 지움" in d.log[-1]["outcomes"][0]["reason"]
+
+    att = _find(d, "도윤", "2026-12-14", "출석")
+    r = d.edit_row({"op": "delete", "ledger_id": att["id"]})
+    d.undo(event_id=d.log[r["from_seq"]]["event"]["id"])
+    assert _row(d, att["id"])["status"] == att["status"]
+
+
+def test_undoing_a_reject_puts_the_draft_back_in_the_queue():
+    d = web.Demo("offline", decisions="manual")
+    dr = _med_report_draft(d)
+    r = d.decide(dr["id"], False, "나중에")
+    assert d.store.draft(dr["id"])["status"] == "거절됨"
+    d.undo(event_id=d.log[r["from_seq"]]["event"]["id"])
+    assert d.store.draft(dr["id"])["status"] == "초안"
+    assert d.log[-1]["outcomes"][0]["details"]["reopened"] == [dr["id"]]
+
+
+def test_undoing_something_already_sent_offers_a_correction_draft():
+    d = web.Demo("offline", decisions="manual")
+    dr = _med_report_draft(d)
+    r = d.decide(dr["id"], True, None)
+    assert d.store.draft(dr["id"])["status"] == "전송됨"
+    sent_before = len(d.store.sent_snapshots())
+    d.undo(event_id=d.log[r["from_seq"]]["event"]["id"])
+    assert d.store.draft(dr["id"])["status"] == "전송됨"   # 보낸 건 그대로
+    assert len(d.store.sent_snapshots()) == sent_before   # 아무것도 새로 보내지 않음
+    codes = [o["reason_code"] for o in d.log[-1]["outcomes"]]
+    assert "undo_after_sent" in codes and "awaiting_approval" in codes
+    fix = d.store.drafts(status="초안")[-1]
+    assert fix["kind"] == "안내" and fix["recipient"] == dr["recipient"] and "잘못 보내" in fix["content"]
+
+
+def test_undo_is_refused_when_the_row_changed_afterwards_and_cannot_repeat():
+    d = web.Demo("offline", decisions="manual")
+    d.step("scene", "e14a")
+    siu = _find(d, "시우", "2026-12-14", "하원")
+    r1 = d.edit_row({"op": "update", "ledger_id": siu["id"], "content": "아빠 인계"})
+    d.edit_row({"op": "update", "ledger_id": siu["id"], "content": "할머니 인계"})
+    d.undo(event_id=d.log[r1["from_seq"]]["event"]["id"])
+    assert d.log[-1]["outcomes"][0]["reason_code"] == "undo_blocked"
+    assert _row(d, siu["id"])["content"] == "할머니 인계"   # 나중 수정을 덮어쓰지 않음
+
+    food = _find(d, "도윤", "2026-12-14", "대체식")
+    r = d.check(food["id"])
+    eid = d.log[r["from_seq"]]["event"]["id"]
+    d.undo(event_id=eid)
+    with pytest.raises(ValueError, match="이미"):
+        d.undo(event_id=eid)
+    with pytest.raises(ValueError):
+        d.undo(event_id=d.log[0]["event"]["id"])            # 메시지 같은 건 되돌릴 수 없다
+
+
+def test_undo_goes_through_the_http_api():
+    demo = web.Demo("offline", decisions="manual")
+    demo.step("scene", "e14a")
+    seo = _find(demo, "서아", "2026-12-14", "투약")
+    demo.check(seo["id"])
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_handler(demo))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}/api/undo"
+        req = urllib.request.Request(url, json.dumps({"ledger_id": seo["id"]}).encode(), {"Content-Type": "application/json"})
+        import time
+        urllib.request.urlopen(req).read()
+        for _ in range(50):
+            if demo.job is None:
+                break
+            time.sleep(0.1)
+        assert _row(demo, seo["id"])["status"] != "완료"
+    finally:
+        srv.shutdown()

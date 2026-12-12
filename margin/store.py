@@ -426,6 +426,33 @@ class Store:
             r["details"] = json.loads(r.pop("details_json")) if r["details_json"] else None
         return rows
 
+    def history_of_event(self, event_id: str) -> list[dict]:
+        """한 이벤트가 장부에 남긴 변경 (되돌리기용), 오래된 것부터."""
+        rows = [dict(r) for r in self.conn.execute("SELECT * FROM ledger_history WHERE event_id=? ORDER BY id",
+                                                   (event_id,))]
+        for r in rows:
+            r["before"] = json.loads(r.pop("before_json")) if r["before_json"] else None
+            r["after"] = json.loads(r.pop("after_json")) if r["after_json"] else None
+        return rows
+
+    def restore_ledger(self, ledger_id: int, before: dict | None, *, at: str | None, event_id: str) -> dict:
+        """선생님 되돌림: 장부 줄을 이벤트 전 모습으로. 그 이벤트가 만든 줄이면 지운다. 이력은 남긴다."""
+        cur = self.ledger_row(ledger_id)
+        if before is None:
+            self.conn.execute("DELETE FROM ledger WHERE id=?", (ledger_id,))
+            after = None
+        else:
+            self.conn.execute("UPDATE ledger SET content=?, status=?, deadline=?, source=?, updated_at=? WHERE id=?",
+                              (before["content"], before["status"], before["deadline"], before.get("source"), at,
+                               ledger_id))
+            after = self.ledger_row(ledger_id)
+        self.conn.execute(
+            "INSERT INTO ledger_history (ledger_id,at,event_id,result,before_json,after_json) VALUES (?,?,?,?,?,?)",
+            (ledger_id, at, event_id, "undone", json.dumps(cur, ensure_ascii=False) if cur else None,
+             json.dumps(after, ensure_ascii=False) if after else None))
+        self.conn.commit()
+        return {"ledger_id": ledger_id, "before": cur, "after": after}
+
     def ledger_history(self, ledger_id: int) -> list[dict]:
         rows = [dict(r) for r in self.conn.execute("SELECT * FROM ledger_history WHERE ledger_id=? ORDER BY id",
                                                    (ledger_id,))]

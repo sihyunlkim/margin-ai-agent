@@ -72,7 +72,7 @@ def rules_text(ev: dict) -> str:
     if ev["type"] == "med_form":
         from margin import rules
         return rules.render_med_form(ev["form"])
-    return {"teacher_decision": "선생님 결정", "teacher_action": "선생님 체크", "teacher_edit": "선생님 수동 수정", "tick": "시각 확인",
+    return {"teacher_decision": "선생님 결정", "teacher_action": "선생님 체크", "teacher_edit": "선생님 수동 수정", "teacher_undo": "선생님 되돌림", "tick": "시각 확인",
             "connect": "연결"}.get(ev["type"], ev["type"])
 
 
@@ -290,6 +290,7 @@ class Demo:
             self.queue.sort(key=lambda e: e["ts"])
             self.log: list[dict] = []
             self.n = 0
+            self.undone: set[str] = set()   # 이미 되돌린 선생님 일 (두 번 되돌리지 않게)
             self.epoch = getattr(self, "epoch", 0) + 1   # 화면들이 같은 판을 보고 있는지 (공책·선생님 폰 동기화)
             self.clock = self.queue[0]["ts"]
 
@@ -426,6 +427,33 @@ class Demo:
             self._process(ev, origin="teacher")
             return {"from_seq": first_seq}
 
+    UNDOABLE = ("teacher_action", "teacher_edit", "teacher_decision")
+
+    def undo(self, event_id: str | None = None, ledger_id: int | None = None) -> dict:
+        """선생님 되돌림 (실행 취소). event_id = 방금 한 일 (알림의 '실행 취소'),
+        ledger_id = 체크된 동그라미를 다시 누름 → 그 줄을 끝냄으로 만든 선생님 체크를 되돌린다."""
+        with self.lock:
+            by_id = {l["event"]["id"]: l["event"] for l in self.log}
+            if ledger_id is not None:
+                hist = [h for h in self.store.ledger_history(int(ledger_id))
+                        if h.get("event_id") in by_id and by_id[h["event_id"]]["type"] in self.UNDOABLE
+                        and h["event_id"] not in self.undone]
+                if not hist:
+                    raise ValueError("되돌릴 선생님 체크가 없어요")
+                event_id = hist[-1]["event_id"]
+            tgt = by_id.get(event_id or "")
+            if not tgt or tgt["type"] not in self.UNDOABLE:
+                raise ValueError("되돌릴 수 있는 선생님 일이 아니에요")
+            if event_id in self.undone:
+                raise ValueError("이미 되돌린 일이에요")
+            self.n += 1
+            ev = {"id": f"web{self.n}", "ts": self.clock, "type": "teacher_undo", "target": tgt}
+            first_seq = len(self.log)
+            outs = self._process(ev, origin="teacher")
+            if not any(o.reason_code == "undo_blocked" for o in outs):
+                self.undone.add(event_id)
+            return {"from_seq": first_seq}
+
     def inject(self, sender: str, text: str, at: str | None) -> dict:
         with self.lock:
             self.n += 1
@@ -545,7 +573,8 @@ def make_handler(demo: Demo):
             body = json.loads(self.rfile.read(n) or b"{}")
             label = {"/api/step": "판단하는 중", "/api/decide": "선생님 결정을 반영하는 중",
                      "/api/inject": "끼워 넣은 메시지를 판단하는 중",
-                     "/api/check": "할 일을 체크하는 중", "/api/edit": "장부를 고치는 중"}.get(path)
+                     "/api/check": "할 일을 체크하는 중", "/api/edit": "장부를 고치는 중",
+                     "/api/undo": "되돌리는 중"}.get(path)
             try:
                 if path == "/api/step":
                     return self._job(lambda: demo.step(body.get("mode", "one"), body.get("until")), label)
@@ -554,6 +583,9 @@ def make_handler(demo: Demo):
                                                          body.get("reason"), body.get("content")), label)
                 elif path == "/api/edit":
                     return self._job(lambda: demo.edit_row(body), label)
+                elif path == "/api/undo":
+                    lid = body.get("ledger_id")
+                    return self._job(lambda: demo.undo(body.get("event_id"), int(lid) if lid is not None else None), label)
                 elif path == "/api/check":
                     return self._job(lambda: demo.check(int(body["ledger_id"])), label)
                 elif path == "/api/inject":

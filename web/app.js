@@ -237,6 +237,14 @@ function leftHTML(l) {
     const who = l.origin === "teacher" ? "선생님 (할 일 목록에서)" : "선생님";
     return `<div class="meta">${time}<span class="who">${who}</span></div><div class="bubble teacher">${esc(kid(ev.child))} ${esc(what)}</div>`;
   }
+  if (t === "teacher_undo") {
+    const g = ev.target || {};
+    const what = g.type === "teacher_action" ? `${kid(g.child)} ${g.item || { med_check: "투약", pickup_done: "하원" }[g.action] || ""} 체크`
+      : g.type === "teacher_edit" ? `${kid(g.child)} ${g.item} ${{ add: "추가", delete: "삭제" }[g.op] || "수정"}`
+      : g.type === "teacher_decision" ? `초안 ${g.decision === "approve" ? "승인" : "거절"}` : g.type;
+    return `<div class="meta">${time}<span class="who">선생님 (폰에서 되돌림)</span></div>
+      <div class="bubble teacher">실행 취소 · ${esc(what)}${g.ts ? ` (${hm(g.ts)}에 한 일)` : ""}</div>`;
+  }
   if (t === "teacher_sent") {
     return `<div class="meta">${time}<span class="who">선생님이 직접 보냄</span></div><div class="bubble teacher">${esc(ev.recipient)} ← ${esc(ev.content)}</div>`;
   }
@@ -298,6 +306,16 @@ function noteHTML(o) {
     const was = d.before != null ? `<span class="was">${esc(d.before)} (${esc(d.before_status)})</span><span class="arrow">→</span>` : "";
     body = `<b>선생님 수동 ${verb}</b> · ${esc(kid(o.child_id))} ${esc(o.item || "")} · 출처: 선생님 수동 수정
       <span class="edit-diff">${was}<b>${esc(d.content)} (${esc(d.status)})${d.deadline ? ` · ${hm(d.deadline)}` : ""}</b></span>`;
+  } else if (o.reason_code === "teacher_undo") {
+    const rows = (d.restored || []).map((x) => `<span class="edit-diff"><b>${esc(x.label)}</b> <span class="was">${esc(x.from)} (${esc(x.from_status)})</span><span class="arrow">→</span>${x.to != null ? `<b>${esc(x.to)} (${esc(x.to_status)})</b>` : "<b>줄 지움</b>"}</span>`).join("");
+    const extra = [...(d.withdrawn || []).map((id) => `초안 ${id}번은 아직 안 보냈으니 거뒀어요.`),
+                   ...(d.reopened || []).map((id) => `초안 ${id}번은 다시 승인 대기로 돌아왔어요 (‘다시 묻지 않음’도 풀림).`)];
+    const nothing = !rows && !extra.length;
+    body = `<b>선생님 되돌림 (${esc(d.what || "")})</b> · ${nothing ? "보낸 건 되돌릴 수 없어서 장부는 그대로예요" : "그 일 전으로 돌렸어요"}${rows}${extra.length ? `<span class="why">${extra.map(esc).join("<br>")}</span>` : ""}`;
+  } else if (o.reason_code === "undo_blocked") {
+    body = `<b>되돌리지 않았어요</b> · 그 뒤로 또 바뀐 줄이라 덮어쓰지 않아요<span class="why">${esc(o.reason.replace(/^그 뒤로 또 바뀐 일이라 되돌리지 않았어요: /, ""))}</span>`;
+  } else if (o.reason_code === "undo_after_sent") {
+    body = `<b>이미 보낸 건 되돌릴 수 없어요</b> · 받은 분께 보낼 정정 안내 초안을 만들었어요. 승인해야 보내져요.<span class="why">${esc(o.reason.replace(/^이미 보낸 것은 되돌릴 수 없어요: /, "").replace(/ → .*$/, ""))}</span>`;
   } else if (o.reason_code === "teacher_edit_conflict") {
     body = `<b>선생님이 고친 내용과 새 메시지가 달라요</b> · ${esc(kid(o.child_id))} ${esc(o.item || "")} · 덮어쓰지 않았어요
       <span class="why">선생님: ${esc(d.teacher)}<br>새 메시지: ${esc(d.proposed)}${d.quote ? ` (“${esc(d.quote)}”)` : ""}<br>어느 쪽이 맞는지 확인해 주세요.</span>`;
