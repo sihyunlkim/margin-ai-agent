@@ -237,10 +237,16 @@ function leftHTML(l) {
     const who = l.origin === "teacher" ? "선생님 (할 일 목록에서)" : "선생님";
     return `<div class="meta">${time}<span class="who">${who}</span></div><div class="bubble teacher">${esc(kid(ev.child))} ${esc(what)}</div>`;
   }
+  if (t === "teacher_med_form") {
+    const f = ev.form || {};
+    return `<div class="meta">${time}<span class="who">선생님 (할 일 목록에서)</span></div>
+      <div class="bubble teacher">${esc(kid(ev.child))} 서명된 의뢰서 받음 · ${esc(f.medicine)} ${esc(f.dose)} ${esc((f.times || [])[0])} (${esc(f.storage)})</div>`;
+  }
   if (t === "teacher_undo") {
     const g = ev.target || {};
     const what = g.type === "teacher_action" ? `${kid(g.child)} ${g.item || { med_check: "투약", pickup_done: "하원" }[g.action] || ""} 체크`
       : g.type === "teacher_edit" ? `${kid(g.child)} ${g.item} ${{ add: "추가", delete: "삭제" }[g.op] || "수정"}`
+      : g.type === "teacher_med_form" ? `${kid(g.child)} 의뢰서 확인`
       : g.type === "teacher_decision" ? `초안 ${g.decision === "approve" ? "승인" : "거절"}` : g.type;
     return `<div class="meta">${time}<span class="who">선생님 (폰에서 되돌림)</span></div>
       <div class="bubble teacher">실행 취소 · ${esc(what)}${g.ts ? ` (${hm(g.ts)}에 한 일)` : ""}</div>`;
@@ -306,6 +312,9 @@ function noteHTML(o) {
     const was = d.before != null ? `<span class="was">${esc(d.before)} (${esc(d.before_status)})</span><span class="arrow">→</span>` : "";
     body = `<b>선생님 수동 ${verb}</b> · ${esc(kid(o.child_id))} ${esc(o.item || "")} · 출처: 선생님 수동 수정
       <span class="edit-diff">${was}<b>${esc(d.content)} (${esc(d.status)})${d.deadline ? ` · ${hm(d.deadline)}` : ""}</b></span>`;
+  } else if (o.reason_code === "med_form_confirmed") {
+    body = `<b>서명된 의뢰서 확인</b> · ${esc(kid(o.child_id))} 투약을 할 일로 옮겼어요. 완료 체크는 먹인 뒤에 따로 해요.
+      <span class="edit-diff"><span class="was">${esc(d.before)} (${esc(d.before_status)})</span><span class="arrow">→</span><b>${esc(d.content)} (${esc(d.status)})</b></span>`;
   } else if (o.reason_code === "teacher_undo") {
     const rows = (d.restored || []).map((x) => `<span class="edit-diff"><b>${esc(x.label)}</b> <span class="was">${esc(x.from)} (${esc(x.from_status)})</span><span class="arrow">→</span>${x.to != null ? `<b>${esc(x.to)} (${esc(x.to_status)})</b>` : "<b>줄 지움</b>"}</span>`).join("");
     const extra = [...(d.withdrawn || []).map((id) => `초안 ${id}번은 아직 안 보냈으니 거뒀어요.`),

@@ -72,7 +72,8 @@ def rules_text(ev: dict) -> str:
     if ev["type"] == "med_form":
         from margin import rules
         return rules.render_med_form(ev["form"])
-    return {"teacher_decision": "선생님 결정", "teacher_action": "선생님 체크", "teacher_edit": "선생님 수동 수정", "teacher_undo": "선생님 되돌림", "tick": "시각 확인",
+    return {"teacher_decision": "선생님 결정", "teacher_action": "선생님 체크", "teacher_edit": "선생님 수동 수정", "teacher_undo": "선생님 되돌림",
+            "teacher_med_form": "선생님 의뢰서 확인", "tick": "시각 확인",
             "connect": "연결"}.get(ev["type"], ev["type"])
 
 
@@ -377,6 +378,7 @@ class Demo:
 
     def check(self, ledger_id: int) -> dict:
         """할 일 목록의 동그라미 체크 = 선생님이 그 일을 했다는 기록 (대본의 투약·하원 체크와 같은 길)."""
+        from margin.guards import MED_CHECK_BLOCKED, med_needs_form
         with self.lock:
             r = self.store.ledger_row(ledger_id)
             if not r:
@@ -386,6 +388,8 @@ class Demo:
             if r["date"] > self.clock[:10]:
                 raise ValueError("그날이 되면 체크할 수 있어요")
             self._block_unfinished_meeting(r)
+            if med_needs_form(self.store, r):
+                raise ValueError(MED_CHECK_BLOCKED)
             self.n += 1
             child = r["child_id"] if r["child_id"] == "_class" else self.store.child(r["child_id"])["name"]
             action = {"투약": "med_check", "하원": "pickup_done"}.get(r["item"], "mark_done")
@@ -437,7 +441,29 @@ class Demo:
             self._process(ev, origin="teacher")
             return {"from_seq": first_seq}
 
-    UNDOABLE = ("teacher_action", "teacher_edit", "teacher_decision")
+    def confirm_med_form(self, body: dict) -> dict:
+        """보류된 약의 첫 번째 확인: 서명된 의뢰서를 받았다고 적고 할 일로 옮긴다. 투약 완료 체크는 그다음에 따로."""
+        from margin.guards import med_needs_form
+        with self.lock:
+            r = self.store.ledger_row(int(body.get("ledger_id") or 0))
+            if not r or not med_needs_form(self.store, r):
+                raise ValueError("의뢰서 확인이 필요한 약이 아니에요")
+            f = {k: " ".join(str(body.get(k) or "").split())[:40] for k in ("medicine", "dose", "time", "storage")}
+            missing = [name for k, name in (("medicine", "약 이름"), ("dose", "용량"), ("time", "시각"), ("storage", "보관")) if not f[k]]
+            if missing:
+                raise ValueError(f"의뢰서를 보고 {', '.join(missing)}도 적어 주세요")
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", f["time"]):
+                raise ValueError("시각을 다시 확인해 주세요")
+            self.n += 1
+            ev = {"id": f"web{self.n}", "ts": self.clock, "type": "teacher_med_form", "ledger_id": r["id"],
+                  "child": r["child_id"], "date": r["date"], "item": r["item"], "by": "선생님 (할 일 목록)",
+                  "form": {"child": self.store.child(r["child_id"])["name"], "date": r["date"], "medicine": f["medicine"],
+                           "dose": f["dose"], "times": [f["time"]], "count": 1, "storage": f["storage"], "signature": True}}
+            first_seq = len(self.log)
+            self._process(ev, origin="teacher")
+            return {"from_seq": first_seq}
+
+    UNDOABLE = ("teacher_action", "teacher_edit", "teacher_decision", "teacher_med_form")
 
     def undo(self, event_id: str | None = None, ledger_id: int | None = None) -> dict:
         """선생님 되돌림 (실행 취소). event_id = 방금 한 일 (알림의 '실행 취소'),
@@ -484,12 +510,17 @@ class Demo:
             return {"from_seq": first_seq, "queued": False}
 
     def snapshot(self) -> dict:
+        from margin.guards import med_form_for, med_needs_form
+        from margin.rules import med_hint
         with self.lock:
             st = self.store
             kids = {c["id"]: c for c in st.children()}
             allergies = {cid: [a["allergen"] for a in st.allergies(cid)] for cid in kids}
             ledger = st.read_ledger()
             for r in ledger:
+                if med_needs_form(st, r):   # 폰: 동그라미를 누르면 체크 대신 '서명된 의뢰서를 받았나요?'
+                    src = med_form_for(st, r)
+                    r["needs_form"] = med_hint(r["content"], r["key"], r["deadline"], src and src["raw"].get("form"))
                 r["history"] = [{"at": h["at"], "event_id": h["event_id"], "result": h["result"],
                                  "content": (h["after"] or {}).get("content"),
                                  "status": (h["after"] or {}).get("status")} for h in st.ledger_history(r["id"])]
@@ -583,7 +614,7 @@ def make_handler(demo: Demo):
             body = json.loads(self.rfile.read(n) or b"{}")
             label = {"/api/step": "판단하는 중", "/api/decide": "선생님 결정을 반영하는 중",
                      "/api/inject": "끼워 넣은 메시지를 판단하는 중",
-                     "/api/check": "할 일을 체크하는 중", "/api/edit": "장부를 고치는 중",
+                     "/api/check": "할 일을 체크하는 중", "/api/med_form": "의뢰서를 확인하는 중", "/api/edit": "장부를 고치는 중",
                      "/api/undo": "되돌리는 중"}.get(path)
             try:
                 if path == "/api/step":
@@ -596,6 +627,8 @@ def make_handler(demo: Demo):
                 elif path == "/api/undo":
                     lid = body.get("ledger_id")
                     return self._job(lambda: demo.undo(body.get("event_id"), int(lid) if lid is not None else None), label)
+                elif path == "/api/med_form":
+                    return self._job(lambda: demo.confirm_med_form(body), label)
                 elif path == "/api/check":
                     return self._job(lambda: demo.check(int(body["ledger_id"])), label)
                 elif path == "/api/inject":

@@ -18,7 +18,8 @@ from typing import Protocol
 
 from . import handover, rules
 from .drafts import BadDraftText, Drafter, NotApproved, Outbox
-from .guards import guard_change
+from .guards import (MED_CHECK_BLOCKED, MED_REPORT_FIELDS, complete_med_form, guard_change, med_form_time,
+                     med_matches_form, med_needs_form)
 from .plain import teacher_text
 from . import tracing
 from .store import CLASS_CHILD, EvidenceError, Store
@@ -266,6 +267,7 @@ class Pipeline:
             "teacher_decision": self._on_teacher_decision,
             "teacher_edit": self._on_teacher_edit,
             "teacher_undo": self._on_teacher_undo,
+            "teacher_med_form": self._on_teacher_med_form,
         }.get(ev["type"])
         if handler is None:
             outs = [Outcome(ev["id"], ts, SILENCE, "unknown_event_type", f"알 수 없는 이벤트 종류: {ev['type']}")]
@@ -294,7 +296,7 @@ class Pipeline:
 
     # ------------------------------------------------------------------ 처리기
     def _event_text(self, ev: dict) -> str:
-        if ev["type"] == "med_form":
+        if ev["type"] in ("med_form", "teacher_med_form"):
             return rules.render_med_form(ev["form"])
         return ev.get("text") or ""
 
@@ -504,6 +506,10 @@ class Pipeline:
         early = self._meeting_not_over(ev, child, date, item, key)
         if early:
             return early
+        if item == "투약":
+            row = next((r for r in self.store.read_ledger(child=child, date=date, item=item) if r["key"] == key), None)
+            if row and med_needs_form(self.store, row):
+                return [self._med_check_blocked(ev, row)]
         res = self.store.set_status(child, date, item, "완료", key=key, at=ts, event_id=ev["id"])
         if res["result"] == "not_found":
             return [Outcome(ev["id"], ts, SILENCE, "teacher_action_no_row",
@@ -520,6 +526,47 @@ class Pipeline:
                                    event_id=ev["id"], at=ts, given_at=ts)
             outs.append(self._draft_outcome(ev, d))
         return outs
+
+    def _med_check_blocked(self, ev: dict, row: dict) -> Outcome:
+        """서명된 의뢰서를 확인하지 않은 약은 선생님이 체크해도 완료로 적지 않는다 (투약보고서도 만들지 않음)."""
+        return Outcome(ev["id"], ev["ts"], PENDING, "med_check_blocked", f"{MED_CHECK_BLOCKED}: {label(self.store, row)}",
+                       row["child_id"], row["date"], row["item"], row["id"], {"content": row["content"]})
+
+    def _on_teacher_med_form(self, ev: dict, *_):
+        """보류된 약의 첫 번째 확인: 선생님이 서명된 (종이) 의뢰서를 받았다고 적는다 → 보류에서 할 일(예정)로.
+
+        의뢰서의 약·용량·시각·보관을 함께 적어 장부와 투약보고서의 근거로 쓴다. 완료 체크는 그다음에 따로 한다.
+        아직 승인 대기인 의뢰서 요청 초안은 필요 없어졌으니 거둔다 (되돌리면 다시 승인 대기)."""
+        ts, form = ev["ts"], ev["form"]
+        row = self.store.ledger_row(ev["ledger_id"])
+        if not row or not med_needs_form(self.store, row):
+            return [Outcome(ev["id"], ts, SILENCE, "med_form_not_needed", "의뢰서 확인이 필요한 투약 줄이 아님")]
+        cid, date = row["child_id"], row["date"]
+        missing = rules.missing_form_fields(form, MED_REPORT_FIELDS)
+        if missing:
+            return [Outcome(ev["id"], ts, PENDING, "med_form_incomplete", f"의뢰서에 빠진 항목이 있어요: {', '.join(missing)}",
+                            cid, date, "투약", row["id"])]
+        time = form["times"][0]
+        for other in self.store.read_ledger(child=cid, date=date, item="투약"):   # 같은 약이 두 줄이 되면 두 번 먹일 수 있다
+            hit = None if other["id"] == row["id"] or other["status"] in ("보류", "취소됨", "거절됨") else \
+                complete_med_form(self.store, other)
+            if hit and (hit[1]["medicine"], med_form_time(other, hit[0])) == (form["medicine"], time):
+                return [Outcome(ev["id"], ts, PENDING, "med_form_duplicate",
+                                f"같은 약이 같은 시각에 이미 적혀 있어요: {label(self.store, other)}", cid, date, "투약", row["id"])]
+        res = self.store.update_ledger(cid, date, "투약", rules.med_content(form, time), "예정", key=row["key"],
+                                       deadline=f"{date}T{time}:00+09:00", evidence_event_id=ev["id"],
+                                       evidence_quote=self._event_text(ev), at=ts, source="teacher")
+        withdrawn = [d for d in self.store.drafts(status="초안")
+                     if d["kind"] == "의뢰서_요청" and d["ledger_id"] == row["id"]]
+        for d in withdrawn:
+            self.store.set_draft(d["id"], status="취소됨", decided_at=ts, decision_reason=f"서명된 의뢰서를 받음 ({ev['id']})")
+        after = res["after"]
+        return [Outcome(ev["id"], ts, RECORD, "med_form_confirmed",
+                        f"선생님이 서명된 의뢰서 확인: {label(self.store, after)} · {row['content']} ({row['status']}) → "
+                        f"{after['content']} (예정)", cid, date, "투약", row["id"],
+                        {"source": "선생님 의뢰서 확인", "content": after["content"], "status": after["status"],
+                         "deadline": after["deadline"], "before": row["content"], "before_status": row["status"],
+                         "withdrawn": [d["id"] for d in withdrawn]})]
 
     def _on_teacher_edit(self, ev: dict, *_):
         """선생님 수동 수정 (폰의 할 일 목록에서 줄을 고치기·추가·삭제).
@@ -546,8 +593,15 @@ class Pipeline:
             if early:
                 return early
         code = why = None
-        if item == "투약" and status not in ("취소됨", "완료"):
-            changed = before is None or (content, deadline) != (before["content"], before["deadline"])
+        already_given = before is not None and before["status"] == status == "완료"
+        if (item == "투약" and status != "취소됨" and not already_given
+                and not (before and med_matches_form(self.store, before, content, deadline))):
+            if status == "완료":   # 수정으로도 의뢰서 확인을 건너뛸 수 없다
+                if before:
+                    return [self._med_check_blocked(ev, before)]
+                return [Outcome(ev["id"], ts, PENDING, "med_check_blocked", MED_CHECK_BLOCKED, cid, date, item)]
+            changed = (before is None or before["status"] == "보류"
+                       or (content, deadline) != (before["content"], before["deadline"]))
             g = guard_change(self.store, child_id=cid, date=date, item=item, content=content, status=status,
                              evidence_event_id=None)
             if g.code:
@@ -565,6 +619,8 @@ class Pipeline:
                    "deadline": row["deadline"], "before": b.get("content"), "before_status": b.get("status"),
                    "before_deadline": b.get("deadline")}
         if res["result"] == "no_change":
+            if code and ev.get("status") not in (None, "보류"):   # 확정하려 했지만 그대로 보류
+                return [Outcome(ev["id"], ts, PENDING, code, f"{why}: {lb}", cid, date, item, res["ledger_id"], details)]
             return [Outcome(ev["id"], ts, SILENCE, "ledger_unchanged", f"선생님 수정이지만 바뀐 것 없음: {lb}",
                             cid, date, item, res["ledger_id"], details)]
         verb = {"add": "추가", "delete": "삭제(취소)"}.get(op, "수정")
@@ -617,6 +673,11 @@ class Pipeline:
                 withdrawn.append(d)
             elif d["status"] in ("승인됨", "전송됨"):
                 sent.append(d)
+        if ttype == "teacher_med_form":   # 의뢰서를 받아서 거뒀던 요청 초안은 다시 승인 대기로
+            for d in self.store.drafts(status="취소됨"):
+                if d["kind"] == "의뢰서_요청" and (d["decision_reason"] or "").endswith(f"({tid})"):
+                    self.store.set_draft(d["id"], status="초안", decided_at=None, decision_reason=None)
+                    reopened.append(d)
         if ttype == "teacher_decision":
             d = self.store.draft(tgt["draft"]["id"])
             if d and d["status"] == "거절됨":
@@ -624,7 +685,7 @@ class Pipeline:
                 reopened.append(d)
             elif d and d["status"] in ("승인됨", "전송됨"):
                 sent.append(d)
-        what = {"teacher_action": "체크", "teacher_edit": {"add": "추가", "delete": "삭제"}.get(tgt.get("op"), "수정"),
+        what = {"teacher_action": "체크", "teacher_med_form": "의뢰서 확인", "teacher_edit": {"add": "추가", "delete": "삭제"}.get(tgt.get("op"), "수정"),
                 "teacher_decision": "승인" if tgt.get("decision") == "approve" else "거절"}.get(ttype, ttype)
         first = restored[0] if restored else None
         cid = (self.store.ledger_row(first["ledger_id"]) or {}).get("child_id") if first else None
