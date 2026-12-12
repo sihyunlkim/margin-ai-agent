@@ -396,10 +396,12 @@ function remTime(r) {
 }
 // 선생님이 고친 줄에 다른 말이 들어옴 (고친 뒤의 것만): 할 일 목록에 표시하고, 세부사항에서 무슨 말인지 보여 준다
 function conflictFor(r) {
-  if (r.source !== "teacher") return null;
-  let hit = null;
-  for (const l of S.log) for (const o of l.outcomes)
-    if (o.reason_code === "teacher_edit_conflict" && o.ledger_id === r.id && o.ts > (r.updated_at || "")) hit = { o, l };
+  let hit = null;   // 시각이 아니라 기록 순서로 본다: 고친 것과 새 메시지가 같은 시각일 수 있다
+  for (const l of S.log) for (const o of l.outcomes) {
+    if (o.ledger_id !== r.id) continue;
+    if (o.reason_code === "teacher_edit_conflict") hit = { o, l };
+    else if (o.action === "record") hit = null;   // 선생님이 다시 고치거나 체크함
+  }
   return hit;
 }
 function remRow(r, day, today) {

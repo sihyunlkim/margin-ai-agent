@@ -229,6 +229,8 @@ def make_agent_tools(store: Store, session: Session, interpreter: MessageInterpr
         conflict = None if cascade else guardian_conflict(store, ev["id"], session.now, res)
         if conflict:   # 다른 보호자의 엇갈린 말: 따르기만 하지 않고 선생님께 알린다
             session.outcomes.append(conflict)
+        if res["result"] == "teacher_conflict":   # 줄이 그대로이니 가드의 후속 초안(의뢰서 요청 등)도 필요 없다
+            g.code = None
         out = {"result": res["result"], "ledger_id": res["ledger_id"], "row": res["after"],
                "before": res["before"], "guard": g.code, "cascade": cascade}
         # 가드가 보류시킨 일의 후속 초안(의뢰서 요청·원재료 확인)을 선생님이 이미 거절했으면,

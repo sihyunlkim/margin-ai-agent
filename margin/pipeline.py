@@ -97,7 +97,8 @@ def ledger_outcome(store: Store, event_id: str, ts: str, ch: dict, res: dict, mo
         p = res["proposed"]
         details.update({"proposed": p["content"], "proposed_status": p["status"], "teacher": row["content"]})
         return Outcome(event_id, ts, ALERT if mode != BASELINE else mode, "teacher_edit_conflict",
-                       f"선생님이 직접 고친 내용과 새 메시지가 달라요 → 덮어쓰지 않고 확인 요청: {lb} · "
+                       f"{'선생님이 직접 고친 내용과' if row.get('source') == 'teacher' else '이미 먹인 약과'} "
+                       f"새 메시지가 달라요 → 덮어쓰지 않고 확인 요청: {lb} · "
                        f"선생님: {row['content']} ({row['status']}) / 새 메시지: {p['content']} ({p['status']})",
                        *where, details)
     if res["result"] == "no_change":
