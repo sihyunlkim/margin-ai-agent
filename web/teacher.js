@@ -408,12 +408,13 @@ function remRow(r, day, today) {
   const clash = conflictFor(r);
   if (clash) flag = `<span class="flag allergy">말이 엇갈려요</span>`;
   else if (absent) flag = `<span class="flag">결석</span>`;
+  else if (r.needs_form) flag = `<span class="flag hold">의뢰서 필요</span>`;
   else if (r.status === "보류") flag = `<span class="flag hold">확인 중</span>`;
   else if (r.status === "취소됨") flag = `<span class="flag">취소</span>`;
   else if (r.item === "대체식" && kidAllergy.length) flag = `<span class="flag allergy">${esc(kidAllergy.join("·"))} 알레르기</span>`;
   const circle = cancel ? `<span class="circle off" aria-hidden="true"></span>`
     : `<button class="circle${done ? " on" : ""}${future && !done ? " future" : ""}" data-check="${r.id}" data-day="${day}"${done ? ` data-done="1"` : ""}
-         aria-label="${esc(kidName(r.child_id))} ${esc(r.item)} ${done ? "완료됨, 누르면 체크 해제" : "완료로 체크"}"></button>`;
+         aria-label="${esc(kidName(r.child_id))} ${esc(r.item)} ${done ? "완료됨, 누르면 체크 해제" : r.needs_form ? "서명된 의뢰서 확인하기" : "완료로 체크"}"></button>`;
   return `<div class="rem ${cls}${done ? " done" : ""}${cancel ? " cancel" : ""}" data-lid="${r.id}">${circle}
     <button class="rem-main" data-row="${r.id}" aria-label="${esc(kidName(r.child_id))} ${esc(r.item)} 고치기"><div class="rem-title">${title}${flag}${r.source === "teacher" ? `<span class="flag mine">직접 고침</span>` : ""}</div><div class="rem-sub">${esc(r.content)}</div></button>
     ${tm ? `<time class="${late ? "late" : ""}">${tm}</time>` : "<span></span>"}</div>`;
@@ -435,7 +436,7 @@ function renderDays(today) {
         : `<div class="rem empty-row"><span class="circle blank"></span><div class="rem-main"><div class="rem-title">아직 할 일이 없어요</div></div><span></span></div>`}
       <button class="rem-add" data-add="${day}"><span class="plus" aria-hidden="true"></span>새로운 할 일</button>
     </section>`;
-  }).join("") + `<p class="days-foot">동그라미를 누르면 장부에 ‘완료’로 기록되고, 다시 누르면 체크가 풀려요. 줄을 누르면 직접 고칠 수 있고, 선생님이 고친 내용은 Margin이 덮어쓰지 않아요. 투약을 체크하면 투약보고서 초안이 만들어지고, 승인해야 보내져요. 내일·모레 일은 그날 체크할 수 있어요.</p>`;
+  }).join("") + `<p class="days-foot">동그라미를 누르면 장부에 ‘완료’로 기록되고, 다시 누르면 체크가 풀려요. 줄을 누르면 직접 고칠 수 있고, 선생님이 고친 내용은 Margin이 덮어쓰지 않아요. 투약을 체크하면 투약보고서 초안이 만들어지고, 승인해야 보내져요. ‘의뢰서 필요’인 약은 서명된 의뢰서를 확인해야 체크할 수 있어요. 내일·모레 일은 그날 체크할 수 있어요.</p>`;
   const b = $("#daysBadge");
   b.hidden = !open; b.textContent = open;
 }
@@ -443,6 +444,8 @@ function renderDays(today) {
 async function check(btn) {
   const id = +btn.dataset.check;
   if (btn.dataset.done) return uncheck(btn, id);
+  const held = S.ledger.find((x) => x.id === id);
+  if (held && held.needs_form) return medFormSheet(held);   // 보류된 약: 의뢰서 확인이 먼저, 체크는 그다음
   if (btn.dataset.day > S.clock.slice(0, 10)) { hud("그날이 되면 체크할 수 있어요", "no"); return; }
   checking.add(id);
   btn.classList.add("on", "pop");
@@ -454,6 +457,31 @@ async function check(btn) {
   if (!r) return;
   const row = S.ledger.find((x) => x.id === id);
   if (row && row.status === "완료") undoToast(row.item === "투약" ? "완료 · 투약보고서 초안을 만들었어요" : "완료로 기록했어요", r);
+}
+
+// ── 보류된 약: 1) 서명된 의뢰서 확인 → 할 일로 2) 먹인 뒤 동그라미 체크 ──
+function medFormSheet(r) {
+  const h = r.needs_form;
+  openSheet(`<div class="sheet-head"><button class="nav-btn" data-close>취소</button><h2>의뢰서 확인</h2><span></span></div>
+    <div class="sheet-body edit-sheet">
+      <p class="lead"><b>서명된 의뢰서를 받았나요?</b><br>${esc(kidName(r.child_id))} · ${esc(r.content)}</p>
+      <div class="group form">
+        <label class="form-row"><span>약 이름</span><input type="text" id="mName" maxlength="40" value="${esc(h.medicine)}" placeholder="예: 해열시럽"></label>
+        <label class="form-row"><span>용량</span><input type="text" id="mDose" maxlength="40" value="${esc(h.dose)}" placeholder="예: 5ml"></label>
+        <label class="form-row"><span>시각</span><input type="time" id="mTime" value="${esc(h.time)}"></label>
+        <div class="form-row col"><span>보관</span>${seg("storage", [["실온", "실온"], ["냉장", "냉장"]], h.storage)}</div>
+      </div>
+      <p class="form-note">의뢰서에 적힌 그대로인지 봐 주세요. 이 내용으로 투약보고서를 만들어요. 확인하면 할 일로 옮겨지고, 약을 먹인 뒤에 동그라미를 눌러 주세요.</p>
+      <button class="confirm" data-med-form="${r.id}">의뢰서 받음 (서명 확인)</button>
+    </div>`);
+}
+async function confirmMedForm(id) {
+  const body = { ledger_id: id, medicine: $("#mName").value.trim(), dose: $("#mDose").value.trim(), time: $("#mTime").value,
+    storage: (document.querySelector('[data-seg="storage"] [aria-checked="true"]') || {}).dataset?.segv || "" };
+  const empty = [["medicine", "약 이름"], ["dose", "용량"], ["time", "시각"], ["storage", "보관"]].filter(([k]) => !body[k]).map(([, t]) => t);
+  if (empty.length) { hud(`의뢰서를 보고 · ${empty.join(", ")}도 적어 주세요`, "no"); return; }
+  closeSheet();
+  await afterEdit(await act("/api/med_form", body), "의뢰서 확인 · 할 일로 옮겼어요");
 }
 
 // ── 되돌리기 (실행 취소) ─────────────────────────────
@@ -665,6 +693,7 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (t.dataset.saveRow !== undefined) return saveRow(t);
+  if (t.dataset.medForm) return confirmMedForm(+t.dataset.medForm);
   if (t.dataset.deleteRow) { closeSheet(); return afterEdit(await act("/api/edit", { op: "delete", ledger_id: +t.dataset.deleteRow }), "삭제했어요"); }
   if (t.dataset.approve) return approve(+t.dataset.approve);
   if (t.dataset.reject) return rejectSheet(+t.dataset.reject);

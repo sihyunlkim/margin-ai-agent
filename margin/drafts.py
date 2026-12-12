@@ -141,24 +141,33 @@ def refusal_key(recipient: str, kind: str, child_id: str | None, date: str | Non
     return f"{recipient}|{kind}|{child_id}|{date}|{ledger_id}"
 
 
-def med_report(store: Store, row: dict, given_at: str, note: str = "없음") -> tuple[str, str]:
-    """(받는 사람, 보고서 본문). 의뢰서 원문에서 그대로 옮긴다. 용량·투약 여부를 판단하지 않는다."""
-    ev = store.read_message(row["evidence_event_id"]) if row.get("evidence_event_id") else None
-    form = (ev or {}).get("raw", {}).get("form") or {}
-    if not form:  # 장부 줄 이력에서 의뢰서 이벤트 찾기
-        for h in store.ledger_history(row["id"]):
-            e = store.read_message(h["event_id"]) if h["event_id"] else None
-            if e and e["type"] == "med_form":
-                ev, form = e, e["raw"]["form"]
-                break
-    contact = store.contact(ev["contact_id"]) if ev and ev.get("contact_id") else None
-    recipient = contact["name"] if contact else f"{store.child(row['child_id'])['name']} 보호자"
-    time = row["key"].split("@", 1)[1] if "@" in row["key"] else "-"
+def med_report(store: Store, row: dict, given_at: str, note: str = "없음") -> tuple[str, str] | None:
+    """(받는 사람, 보고서 본문). 의뢰서 원문에서 그대로 옮긴다. 용량·투약 여부를 판단하지 않는다.
+    서명된 의뢰서가 없거나 빈칸이 있으면 None: '약: -' 같은 빈 공식 서류를 만들지 않는다."""
+    from .guards import complete_med_form, med_form_time
+    hit = complete_med_form(store, row)
+    if hit is None:
+        return None
+    ev, form = hit
+    child = store.child(row["child_id"])
+    contact = store.contact(ev["contact_id"]) if ev.get("contact_id") else _requesting_guardian(store, row)
+    recipient = contact["name"] if contact else f"{child['name']} 보호자"
     content = MED_REPORT_TEMPLATE.format(
-        date=row["date"], child=store.child(row["child_id"])["name"], medicine=form.get("medicine", "-"),
-        dose=form.get("dose", "-"), time=time, given_at=given_at[11:16] if "T" in given_at else given_at,
-        storage=form.get("storage", "-"), note=note or "없음")
+        date=row["date"], child=child["name"], medicine=form["medicine"], dose=form["dose"],
+        time=med_form_time(row, ev), given_at=given_at[11:16] if "T" in given_at else given_at,
+        storage=form["storage"], note=note or "없음")
     return recipient, content
+
+
+def _requesting_guardian(store: Store, row: dict) -> dict | None:
+    """종이 의뢰서를 확인한 투약: 그 약을 부탁한 이 아이의 보호자, 없으면 등록 보호자(엄마 → 아빠 → 그 밖)."""
+    from . import rules
+    ids = {g["contact_id"] for g in store.guardians(row["child_id"])}
+    for h in store.ledger_history(row["id"]):
+        e = store.read_message(h["event_id"]) if h["event_id"] else None
+        if e and e.get("contact_id") in ids:
+            return store.contact(e["contact_id"])
+    return rules.primary_guardian(store, row["child_id"])
 
 
 WRITER_PROMPT = """너는 어린이집 담임 선생님이 보낼 짧은 안내 문장을 다듬는다.
@@ -203,7 +212,10 @@ class Drafter:
         if kind == "투약보고서":
             if row is None:
                 return {"result": "error", "error": "투약보고서는 투약 장부 줄(ledger_id)이 필요"}
-            recipient, content = med_report(self.store, row, given_at or at or "", facts or "없음")
+            made = med_report(self.store, row, given_at or at or "", facts or "없음")
+            if made is None:
+                return {"result": "error", "error": "서명된 투약의뢰서의 약·용량·시각·보관이 없어서 투약보고서를 만들지 않았어요"}
+            recipient, content = made
 
         key = refusal_key(recipient, kind, child_id, date, ledger_id)
         r = self.refused(kind=kind, ledger_id=ledger_id, key=key)

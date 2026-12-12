@@ -76,6 +76,8 @@ live 모드에서 판단은 백그라운드에서 돌고, 화면에는 지금 �
 
 **할 일 탭 (오늘 · 내일 · 모레).** 재생 시계 기준으로 장부를 사흘치 보여 준다 (투약 시각, 하원 인계, 결석, 대체식·알레르기, 교사회의). 동그라미를 누르면 장부에 ‘완료’로 기록된다 (`POST /api/check`; 투약이면 대본의 체크와 같이 투약보고서 초안 → 승인 대기). 내일·모레 일은 그날이 되어야 체크된다.
 
+**보류된 약은 두 번 확인.** 서명된 의뢰서가 없는 약은 '의뢰서 필요'로 표시되고, 동그라미를 눌러도 체크되지 않고 "서명된 의뢰서를 받았나요?"가 열린다. 의뢰서의 약·용량·시각·보관을 확인하고 '의뢰서 받음 (서명 확인)'을 누르면 (`POST /api/med_form` → `teacher_med_form` 이벤트) 장부에 확인 기록이 남고 보류에서 예정으로 옮겨진다. 먹인 뒤 동그라미를 다시 눌러야 완료가 되고 투약보고서 초안이 만들어진다 (승인 후 전송). 서버도 같은 규칙을 검사한다: 확인 전 체크나 '완료' 수정은 `med_check_blocked`. 되돌리면 다시 보류가 된다.
+
 **선생님 수동 수정.** 줄을 누르면 세부사항 시트에서 내용·시각·상태를 고치거나 삭제(취소로 남김)하고, "새로운 할 일"로 줄을 더한다 (`POST /api/edit` → `teacher_edit` 이벤트). 기록은 `teacher_manual_edit/add/delete` (출처: 선생님 수동 수정, 원래 → 새 값)로 남고 줄에 `source='teacher'`가 붙는다. 선생님이 고친 줄은 선생님 말이 기준이라, 나중에 메시지·에이전트가 다르게 바꾸려 하면 `store.update_ledger`가 덮어쓰지 않고 `teacher_edit_conflict` 알림으로 묻는다. 하지 않는 일은 그대로다: 투약은 직접 넣어도 서명된 의뢰서가 없으면 보류(`med_unsigned_held`), 의뢰서에서 옮긴 약·용량·시각을 바꾸면 보류(`med_manual_change_held`).
 
 **되돌리기 (실행 취소).** 체크된 동그라미를 다시 누르면 체크가 풀리고, 체크·수정·삭제·승인·거절 뒤 5초 동안 탭 바 위에 '실행 취소'가 뜬다 (`POST /api/undo` `{event_id}` 또는 `{ledger_id}` → `teacher_undo` 이벤트). 장부 줄은 그 일 전 모습으로 돌아가고(추가였으면 줄을 지움), 그 일로 생긴 초안이 아직 승인 대기면 회수한다 (투약 체크 → 투약보고서 초안). 거절을 되돌리면 초안이 다시 승인 대기로 오고 '다시 묻지 않음'도 풀린다. 그 뒤로 또 바뀐 줄은 덮어쓰지 않고 `undo_blocked`, 이미 보낸 것은 되돌릴 수 없으니 `undo_after_sent` + 받은 분께 보낼 정정 안내 초안(승인 후 전송)을 만든다. 모두 공책에 `선생님 되돌림`으로 남는다.
@@ -199,6 +201,7 @@ python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비�
 | 거절한 건을 다시 묻지 않는다 | 같은 종류·같은 장부 줄의 거절 기록이 있으면 초안을 만들지 않음. 가드가 보류시킨 일(의뢰서 요청·원재료 확인)은 `update_ledger`가 직접 거절 기록을 확인해 침묵을 남긴다 (LLM이 초안을 부르든 말든) | `test_no_reask_after_refusal`, `test_refused_request_silence_does_not_depend_on_llm` (리플레이 e35a) |
 | 서명된 의뢰서 없이 투약을 확정하지 않는다 | 그 아이·날짜의 서명된 투약의뢰서가 없으면 투약 줄은 `보류` | `test_med_not_confirmed_without_signed_form` |
 | 이미 보낸 취소를 조용히 되살리지 않는다 | 취소 스냅샷이 있는 줄을 되살리면 `reconfirm_required` → `보류` | `test_sent_cancellation_is_not_silently_revived` |
+| 의뢰서 확인 없이 투약 완료로 적지 않는다 | `guards.med_needs_form`: 보류됐거나 의뢰서가 없는 약은 선생님 체크·완료 수정도 막음. 의뢰서 칸이 비면 투약보고서를 만들지 않음 | `tests/test_held_med.py` |
 | 투약보고서에 LLM을 쓰지 않는다 | 고정 양식, 의뢰서 원문에서 옮김 | `test_med_report_is_fixed_template_without_llm` |
 | 모델의 혼잣말·메모를 내보내지 않는다 | 초안 검사(`draft_problems`: 영어 메모, "Hmm/wait/fix", 반복 문장, 지나치게 긴 글). 걸리면 고정 문형 → 장부 줄만으로 만든 문장으로 바꾸고, `Outbox.send`가 보내기 직전에 한 번 더 막음 (`BadDraftText`) | `tests/test_drafts_safety.py` |
 | 다른 아이 보호자 말로 하원을 바꾸지 않는다 | `pipeline.hold_other_guardian_pickup`: 원래 하원 줄은 그대로, 따로 보류하고 등록 보호자에게 확인 초안 | `test_other_childs_guardian_cannot_change_pickup` |

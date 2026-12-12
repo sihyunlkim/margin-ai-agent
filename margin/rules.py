@@ -33,6 +33,26 @@ def missing_form_fields(form: dict, required: list[str]) -> list[str]:
     return [FORM_FIELD_LABELS.get(f, f) for f in required if not form.get(f)]
 
 
+def med_content(form: dict, time: str) -> str:
+    """의뢰서 → 투약 장부 줄의 내용."""
+    return f"{form.get('medicine')} {form.get('dose')} {time} ({form.get('storage')})"
+
+
+def med_hint(content: str, key: str = "default", deadline: str | None = None, form: dict | None = None) -> dict:
+    """의뢰서 확인 화면의 빈칸을 미리 채울 값. 원문에 있는 것만 옮기고, 없으면 비워 둔다 (선생님이 종이를 보고 채운다)."""
+    form = form or {}
+    text = re.split(r"\s*·\s*", content or "")[0]
+    dose = re.search(r"\d+(?:\.\d+)?\s*(?:ml|mL|ML|cc|mg|g|알|정|포|스푼|방울)", text)
+    time = re.search(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)", text)
+    storage = re.search(r"냉장|실온", text)
+    name = re.search(r"[가-힣A-Za-z]*(?:시럽|해열제|항생제|연고|안약|제|약)(?=[\s을를은는이가도,.]|$)", text)
+    return {"medicine": form.get("medicine") or (key.split("@", 1)[0] if "@" in key else name.group(0) if name else ""),
+            "dose": form.get("dose") or (dose.group(0) if dose else ""),
+            "time": (deadline[11:16] if deadline else f"{int(time.group(1)):02d}:{time.group(2)}" if time
+                     else (form.get("times") or [""])[0]),
+            "storage": form.get("storage") or (storage.group(0) if storage else "")}
+
+
 def med_form_changes(form: dict, required: list[str]) -> list[dict]:
     """투약의뢰서 → 투약 시각마다 장부 변경 한 건. 필수 항목이 빠지면 '보류'.
 
@@ -41,7 +61,7 @@ def med_form_changes(form: dict, required: list[str]) -> list[dict]:
     missing = missing_form_fields(form, required)
     changes = []
     for t in form.get("times") or ["시간 미기재"]:
-        content = f"{form.get('medicine')} {form.get('dose')} {t} ({form.get('storage')})"
+        content = med_content(form, t)
         if missing:
             content += f" · 누락: {', '.join(missing)}"
         deadline = f"{form['date']}T{t}:00+09:00" if re.fullmatch(r"\d{2}:\d{2}", t) else None
