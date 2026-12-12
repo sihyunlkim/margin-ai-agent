@@ -138,6 +138,42 @@ def ledger_outcome(store: Store, event_id: str, ts: str, ch: dict, res: dict, mo
     return Outcome(event_id, ts, mode, "ledger_changed", f"장부 변경: {lb} → {row['content']}", *where, details)
 
 
+def hold_other_guardian_pickup(store: Store, drafter: Drafter, ev: dict, contact: dict, child_id: str, date: str,
+                               status: str = "예정") -> list[Outcome]:
+    """다른 아이의 보호자가 이 아이 하원을 말함 ("지안이도 제가 데리러 갈게요") → 그 말만으로 장부를 바꾸지 않는다.
+
+    이 아이의 원래 하원 줄은 그대로 두고 따로 '보류' 줄을 만들어, 이 아이의 등록 보호자에게 확인을 부탁한다 (승인 후 전송).
+    모르는 번호의 하원 요청과 같은 길이라 보호자 답장도 같은 코드가 처리한다. 코드 경로와 에이전트 도구가 같이 쓴다."""
+    from .drafts import _josa, other_guardian_check_text
+    ts, kid, asker = ev["ts"], store.child(child_id)["name"], contact["name"]
+    key = f"unverified:guardian:{contact.get('child_id') or contact['id']}"   # 엄마·아빠가 각각 말해도 한 건
+    old = next((r for r in store.read_ledger(child=child_id, date=date, item="하원") if r["key"] == key), None)
+    details = {"from": asker, "quote": ev.get("text"), "other_guardian": True}
+    if status == "취소됨":
+        return [Outcome(ev["id"], ts, ALERT, "pickup_other_guardian_ignored",
+                        f"{asker}{_josa(asker, ('은', '는'))} {kid}의 등록 보호자가 아니라서 {kid} 하원을 바꾸지 않음 → 확인해 주세요",
+                        child_id, date, "하원", old and old["id"], details)]
+    if old and old["status"] == "거절됨":
+        return [Outcome(ev["id"], ts, ALERT, "pickup_refused",
+                        f"하원 인계 거절 · 보내지 않음: {kid} 보호자가 이미 거절한 일을 {asker}{_josa(asker)} 다시 말함",
+                        child_id, date, "하원", old["id"], details)]
+    if old and old["status"] != "취소됨":
+        return [Outcome(ev["id"], ts, SILENCE, "ledger_unchanged", f"장부 변화 없음: {label(store, old)} 이미 '{old['content']}'",
+                        child_id, date, "하원", old["id"], details)]
+    res = store.update_ledger(child_id, date, "하원", f"보호자 확인 필요: {asker}{_josa(asker)} 데려간다고 함", "보류", key=key,
+                              evidence_event_id=ev["id"], at=ts)
+    details |= {"content": res["after"]["content"], "status": "보류"}
+    outs = [Outcome(ev["id"], ts, ALERT, "pickup_other_guardian_held",
+                    f"{asker}{_josa(asker, ('은', '는'))} {kid}의 등록 보호자가 아님 → 하원 보류, {kid} 보호자 확인 필요",
+                    child_id, date, "하원", res["ledger_id"], details)]
+    g = rules.primary_guardian(store, child_id)
+    if g:
+        outs.append(draft_outcome(ev, drafter.draft(
+            recipient=g["name"], kind="하원_확인", facts=other_guardian_check_text(kid, asker), child=kid, date=date,
+            ledger_id=res["ledger_id"], event_id=ev["id"], at=ts)))
+    return outs
+
+
 CONFLICT_ITEMS = ("출석", "하원")
 CONFLICT_WINDOW_MIN = 60
 
@@ -354,6 +390,9 @@ class Pipeline:
         if ch.get("item") == "하원" and ch.get("pickup_person") and "registered" not in ch:
             ch = rules.pickup_change(self.store, ch)
         child_id = self.store.child_id(ch["child"])
+        if mode == ALERT and ch["item"] == "하원" and rules.other_childs_guardian(self.store, contact, child_id):
+            return hold_other_guardian_pickup(self.store, self.drafter, ev, contact, child_id, ch["date"],
+                                              ch.get("status", "예정"))
         g = guard_change(self.store, child_id=child_id, date=ch["date"], item=ch["item"], content=ch["content"],
                          status=ch.get("status", "예정"), evidence_event_id=ev["id"], certainty=ch.get("certainty"))
         try:
@@ -387,15 +426,28 @@ class Pipeline:
                                date=_kdate(ev["ts"]), ledger_id=ledger_id, event_id=ev["id"], at=ev["ts"])
         return [draft_outcome(ev, d)]
 
-    def _apply_pickup_reply(self, ev: dict, contact: dict, text: str, row: dict, yes: bool, ask: dict) -> list[Outcome]:
+    def _apply_pickup_reply(self, ev: dict, contact: dict, text: str, row: dict, yes: bool | None,
+                            ask: dict) -> list[Outcome]:
         ts = ev["ts"]
-        caller = row["content"].split("등록되지 않은 발신자", 1)[-1].strip()
         asked = self.store.read_message(row["evidence_event_id"]) if row.get("evidence_event_id") else None
-        who = rules.claimed_relation(asked["text"] if asked else "") or "모르는 분"
+        other = self.store.contact(asked["contact_id"]) if asked and asked.get("contact_id") else None
+        if other:   # 다른 아이의 보호자 (연락처에 있는 사람)
+            caller, who = "", other["name"]
+        else:
+            caller = row["content"].split("등록되지 않은 발신자", 1)[-1].strip()
+            who = rules.claimed_relation(asked["text"] if asked else "") or "모르는 분"
+        num = f"({caller})" if caller else ""
         kid = self.store.child(row["child_id"])["name"]
+        if yes is None:
+            return self._reask_pickup(ev, contact, text, row, f"{caller} 번호의 {who}" if caller else who)
         if yes:
-            content, status, code = f"{who} 인계 ({caller}) · {contact['name']} 확인함", "확인됨", "pickup_confirmed_by_guardian"
-            why = (f"하원 인계 확인 · 보내도 됨: {kid}{_obj(kid)} {who}({caller})에게 — "
+            content = f"{who} 인계{' ' + num if num else ''} · {contact['name']} 확인함"
+            status, code = "확인됨", "pickup_confirmed_by_guardian"
+            why = (f"하원 인계 확인 · 보내도 됨: {kid}{_obj(kid)} {who}{num}에게 — "
+                   f"{contact['name']} 답장 \"{text.strip()}\"")
+        elif other:
+            content, status, code = f"인계 안 함: {who} · {contact['name']}가 거절", "거절됨", "pickup_denied_by_guardian"
+            why = (f"하원 인계 거절 · 보내지 않음: {kid}{_obj(kid)} {who}에게 보내지 마세요 — "
                    f"{contact['name']} 답장 \"{text.strip()}\"")
         else:
             content, status, code = f"인계 안 함: {who}라고 한 분({caller}) · {contact['name']}가 거절", "거절됨", \
@@ -417,6 +469,30 @@ class Pipeline:
                                 row["child_id"], row["date"], "하원", res["ledger_id"], {"draft_id": ask["id"]}))
         return outs
 
+    def _reask_pickup(self, ev: dict, contact: dict, text: str, row: dict, who: str) -> list[Outcome]:
+        """조건이 붙었거나 되물은 답은 허락이 아니다: 하원은 보류한 채 네/아니요로 다시 묻는다 (승인 후 전송)."""
+        from .drafts import pickup_reask_text
+        kid = self.store.child(row["child_id"])["name"]
+        outs = [Outcome(ev["id"], ev["ts"], ALERT, "pickup_reply_unclear",
+                        f"보호자 답이 분명하지 않음 → {kid} 하원은 계속 보류, 다시 확인 필요 — {contact['name']} 답장 \"{text.strip()}\"",
+                        row["child_id"], row["date"], "하원", row["id"],
+                        {"quote": text, "from": contact["name"], "content": row["content"], "status": row["status"]})]
+        d = self.drafter.draft(recipient=contact["name"], kind="하원_확인", facts=pickup_reask_text(kid, who), child=kid,
+                               date=row["date"], ledger_id=row["id"], event_id=ev["id"], at=ev["ts"])
+        return outs + [draft_outcome(ev, d)]
+
+    def _meeting_not_over(self, ev: dict, child: str, date: str, item: str, key: str) -> list[Outcome] | None:
+        """끝나지 않은 교사회의를 '완료'로 바꾸면 인수인계 메모·회의 중 알림·복귀 요약이 모두 사라진다 → 바꾸지 않는다."""
+        if item != "일반업무" or self.store.child_id(child) != CLASS_CHILD:
+            return None
+        row = next((r for r in self.store.read_ledger(child=CLASS_CHILD, date=date, item=item) if r["key"] == key), None)
+        m = row and handover.unfinished(self.store, row, ev["ts"])
+        if not m:
+            return None
+        return [Outcome(ev["id"], ev["ts"], SILENCE, "meeting_not_over",
+                        f"교사회의({m.span})가 아직 끝나지 않아 완료로 바꾸지 않음 → 인수인계는 그대로 준비",
+                        CLASS_CHILD, date, item, m.ledger_id)]
+
     def _on_teacher_action(self, ev: dict, *_):
         ts, child = ev["ts"], ev["child"]
         date = ev.get("date") or _kdate(ts)
@@ -425,10 +501,16 @@ class Pipeline:
         else:
             item, key = {"med_check": ("투약", ev.get("key", "default")),
                          "pickup_done": ("하원", ev.get("key", "default"))}[ev["action"]]
+        early = self._meeting_not_over(ev, child, date, item, key)
+        if early:
+            return early
         res = self.store.set_status(child, date, item, "완료", key=key, at=ts, event_id=ev["id"])
         if res["result"] == "not_found":
             return [Outcome(ev["id"], ts, SILENCE, "teacher_action_no_row",
                             f"선생님 기록({ev['action']})에 해당하는 장부 줄 없음", item=item)]
+        if res["result"] == "no_change":   # 두 번 체크해도 투약 기록과 투약보고서는 한 번만
+            return [Outcome(ev["id"], ts, SILENCE, "already_done", f"이미 완료로 기록된 일: {child} {item}",
+                            res["after"]["child_id"], date, item, res["ledger_id"])]
         who = f"{ev['by']} 기록" if ev.get("by") else "선생님 기록"
         outs = [Outcome(ev["id"], ts, RECORD, "teacher_marked_done", f"{who}: {child} {item} 완료",
                         res["after"]["child_id"], date, item, res["ledger_id"])]
@@ -459,6 +541,10 @@ class Pipeline:
             deadline = ev["deadline"] if "deadline" in ev else (before or {}).get("deadline")
         if not content:
             return [Outcome(ev["id"], ts, PENDING, "teacher_edit_invalid", "내용이 비어 있어 장부에 쓰지 않았어요", cid, date, item)]
+        if status == "완료":
+            early = self._meeting_not_over(ev, cid, date, item, key)
+            if early:
+                return early
         code = why = None
         if item == "투약" and status not in ("취소됨", "완료"):
             changed = before is None or (content, deadline) != (before["content"], before["deadline"])

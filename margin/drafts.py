@@ -107,6 +107,20 @@ def pickup_check_text(child_name: str, caller: str, number: str | None) -> str:
             "보내지 않을게요. 보내셔도 되는 분이 맞는지 답장 부탁드려요.")
 
 
+def other_guardian_check_text(child_name: str, asker: str) -> str:
+    """다른 아이 보호자가 이 아이의 하원도 맡겠다고 함 → 이 아이의 등록 보호자에게 확인."""
+    obj = f"{child_name}{_josa(child_name, ('이를', '를'))}"
+    return (f"{child_name} 보호자님, {asker}{_josa(asker)} {child_name} 하원도 맡겠다고 연락 주셨어요. "
+            f"보호자님께 직접 확인하기 전까지는 {obj} 보내지 않을게요. 그렇게 해도 되는지 답장 부탁드려요.")
+
+
+def pickup_reask_text(child_name: str, who: str) -> str:
+    """조건이 붙었거나 되물은 답 → 네/아니요로 다시 확인."""
+    obj = f"{child_name}{_josa(child_name, ('이를', '를'))}"
+    return (f"{child_name} 보호자님, 답장 감사해요. 아이 안전이 걸린 일이라 한 번만 더 확인할게요. {obj} 데리러 온다는 분은 {who}이에요. "
+            f"이분께 {obj} 보내도 되면 '네', 아니면 '아니요'로 답해 주세요. 확인 전까지는 보내지 않을게요.")
+
+
 def safe_text(kind: str, child: str, date: str | None, row: dict | None) -> str:
     """모델 문장과 모델이 준 facts를 모두 믿을 수 없을 때: 장부 줄만으로 만든 최소 문장."""
     what = (row or {}).get("content") or ""

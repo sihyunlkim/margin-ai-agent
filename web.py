@@ -368,6 +368,13 @@ class Demo:
             self._process(ev, origin="teacher")
             return {"from_seq": first_seq}
 
+    def _block_unfinished_meeting(self, row: dict) -> None:
+        """교사회의를 미리 완료로 바꾸면 인수인계 메모와 복귀 요약이 사라진다."""
+        from margin import handover
+        m = handover.unfinished(self.store, row, self.clock)
+        if m:
+            raise ValueError(f"교사회의가 끝나는 {m.end[11:16]} 뒤에 체크할 수 있어요")
+
     def check(self, ledger_id: int) -> dict:
         """할 일 목록의 동그라미 체크 = 선생님이 그 일을 했다는 기록 (대본의 투약·하원 체크와 같은 길)."""
         with self.lock:
@@ -378,6 +385,7 @@ class Demo:
                 raise ValueError("이미 끝났거나 취소된 일이에요")
             if r["date"] > self.clock[:10]:
                 raise ValueError("그날이 되면 체크할 수 있어요")
+            self._block_unfinished_meeting(r)
             self.n += 1
             child = r["child_id"] if r["child_id"] == "_class" else self.store.child(r["child_id"])["name"]
             action = {"투약": "med_check", "하원": "pickup_done"}.get(r["item"], "mark_done")
@@ -410,6 +418,8 @@ class Demo:
                 if not r:
                     raise ValueError("장부에 없는 줄입니다")
                 cid, date, item, key = r["child_id"], r["date"], r["item"], r["key"]
+                if op == "update" and body.get("status") == "완료":
+                    self._block_unfinished_meeting(r)
             if op != "delete" and not (body.get("content") or "").strip():
                 raise ValueError("내용을 적어 주세요")
             if body.get("status") and body["status"] not in STATUSES:

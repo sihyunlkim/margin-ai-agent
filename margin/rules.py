@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from .store import Store
+from .store import CLASS_CHILD, Store
 
 FORM_FIELD_LABELS = {
     "medicine": "약 이름", "dose": "용량", "times": "시간", "count": "횟수",
@@ -106,6 +106,10 @@ REPLY_NO = re.compile(r"아니|아뇨|안\s*돼|안되|모르는|보내지\s*마
 REPLY_YES = re.compile(r"^\s*(네+|넵|넹|예|응|ㅇㅇ|ㅇㅋ|오케이|ok|okay)(?![가-힣])|맞아요|맞습니다|맞아|보내\s*주세요|보내주세요|"
                        r"괜찮아요|괜찮습니다|가도\s*돼|데려가도|데려가셔도|부탁드려요|그래\s*주세요|보내셔도",
                        re.IGNORECASE)
+# 허락처럼 보여도 확정하면 안 되는 말: 조건("하연이 삼촌분이면 맞아요"), 되물음, 짐작. 아이를 보내는 일이라 다시 묻는다.
+# "오시면/가면/그러면 보내 주세요"는 조건이 아니라 때를 말하는 허락이라 뺀다.
+REPLY_UNSURE = re.compile(r"(?<!오시)(?<!오)(?<!가시)(?<!가)(?<!하시)(?<!도착하)(?<!그러)(?<!그렇다)면(?![가-힣])|"
+                          r"\?|혹시|인가요|누구|누군|아마|같아요|같은데|같습니다|확인해\s*볼|물어볼")
 OPEN_ASK = ("초안", "승인됨", "전송됨")   # 아직 보내기 전이어도 보호자가 먼저 답할 수 있다 (선생님이 전화로 물었거나 승인이 늦음)
 
 
@@ -126,6 +130,13 @@ def primary_guardian(store: Store, child_id: str, exclude: str | None = None) ->
     return None
 
 
+def other_childs_guardian(store: Store, contact: dict | None, child_id: str) -> bool:
+    """우리 반 보호자이지만 이 아이의 등록 보호자는 아닌 사람 (예: 지안이 하원을 말하는 서아 엄마)."""
+    if not contact or contact.get("role") != "보호자" or child_id == CLASS_CHILD or contact.get("child_id") == child_id:
+        return False
+    return contact["id"] not in {g["contact_id"] for g in store.guardians(child_id)}
+
+
 def open_pickup_question(store: Store, contact: dict | None, date: str) -> tuple[dict, dict] | None:
     """이 보호자에게 열려 있는 '하원 확인' 질문: (보류 중인 하원 줄, 그 확인 요청 초안).
     초안이 아직 승인 전이어도 열린 질문으로 본다. 선생님이 거절한 질문은 열린 질문이 아니다."""
@@ -138,8 +149,9 @@ def open_pickup_question(store: Store, contact: dict | None, date: str) -> tuple
     return asks[-1] if asks else None
 
 
-def pickup_reply(store: Store, contact: dict | None, text: str, date: str) -> tuple[dict, bool, dict] | None:
+def pickup_reply(store: Store, contact: dict | None, text: str, date: str) -> tuple[dict, bool | None, dict] | None:
     """등록 보호자가 열려 있는 '하원 확인' 질문에 답한 것이면 (보류 중인 하원 줄, 허락 여부, 질문 초안).
+    허락 여부가 None이면 조건이 붙었거나 되물은 답이다 ("하연이 삼촌분이면, 맞아요!") → 보류한 채 다시 묻는다.
     "네", "아니요", "네 이모 맞아요. 보내 주세요." 같은 짧은 답도 질문과 이어서 본다.
     답이 분명하지 않으면(네·아니요가 없거나 둘 다 있거나 다른 이야기가 섞임) None → 에이전트가 질문을 함께 받아서 본다."""
     if not text:
@@ -148,9 +160,13 @@ def pickup_reply(store: Store, contact: dict | None, text: str, date: str) -> tu
     if ask is None:
         return None   # 보호자에게 물은 적이 없으면 이 메시지를 답으로 보지 않는다
     no, yes = bool(REPLY_NO.search(text)), bool(REPLY_YES.search(text))
-    if no == yes:
-        return None
     if re.search(r"약|투약|결석|간식|점심|내일", text):
         return None   # 다른 일이 섞이면 코드가 단정하지 않는다
     row, draft = ask
+    others = {c["id"] for c in mentioned_children(text, store.children())} - {
+        row["child_id"], row["key"].removeprefix("unverified:guardian:")}   # 부탁한 보호자를 '서아 엄마'로 부르는 것은 괜찮다
+    if yes and (REPLY_UNSURE.search(text) or (others and not no)):
+        return row, None, draft   # 조건·되물음, 또는 다른 아이 이야기 → 이 아이를 보내도 된다는 답으로 보지 않는다
+    if no == yes:
+        return None
     return row, yes, draft

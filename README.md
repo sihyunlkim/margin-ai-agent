@@ -201,6 +201,8 @@ python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비�
 | 이미 보낸 취소를 조용히 되살리지 않는다 | 취소 스냅샷이 있는 줄을 되살리면 `reconfirm_required` → `보류` | `test_sent_cancellation_is_not_silently_revived` |
 | 투약보고서에 LLM을 쓰지 않는다 | 고정 양식, 의뢰서 원문에서 옮김 | `test_med_report_is_fixed_template_without_llm` |
 | 모델의 혼잣말·메모를 내보내지 않는다 | 초안 검사(`draft_problems`: 영어 메모, "Hmm/wait/fix", 반복 문장, 지나치게 긴 글). 걸리면 고정 문형 → 장부 줄만으로 만든 문장으로 바꾸고, `Outbox.send`가 보내기 직전에 한 번 더 막음 (`BadDraftText`) | `tests/test_drafts_safety.py` |
+| 다른 아이 보호자 말로 하원을 바꾸지 않는다 | `pipeline.hold_other_guardian_pickup`: 원래 하원 줄은 그대로, 따로 보류하고 등록 보호자에게 확인 초안 | `test_other_childs_guardian_cannot_change_pickup` |
+| 조건부·되묻는 답을 허락으로 보지 않는다 | `rules.pickup_reply`: 보류한 채 네/아니요로 다시 묻는 초안 | `test_conditional_reply_is_not_permission_and_is_asked_again` |
 
 ## 추적 (LangSmith)
 
