@@ -83,3 +83,17 @@ def test_build_changes_when_a_screen_file_changes(tmp_path, monkeypatch):
     old = web.build_id()
     (tmp_path / "web" / "teacher.js").write_text("new")
     assert web.build_id() != old
+
+
+def test_state_never_calls_an_old_snapshot_finished():
+    """작업이 state()를 읽는 도중에 끝나도 '작업 전 장부 + 끝남'을 보내지 않는다."""
+    d = web.Demo("offline")
+    d.job, d._cached = {"label": "x", "started_at": 0}, {"version": "old"}
+    real = d.job_info
+
+    def finishes_meanwhile():
+        d.job = None
+        return real()
+    d.job_info = finishes_meanwhile
+    s = d.state()
+    assert not (s["version"] == "old" and s["job"] is None)

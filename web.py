@@ -291,8 +291,9 @@ class Demo:
 
     def state(self) -> dict:
         """작업 중이면 시작 직전 상태 + 진행 상황 (장부를 건드리지 않는다). 아니면 지금 상태."""
-        if self.job is not None and self._cached is not None:
-            return {**self._cached, "job": self.job_info(), "last_error": None}
+        info = self.job_info()   # 먼저 한 번만 읽는다: 그 사이 작업이 끝나면 옛 상태를 '끝남'으로 보내게 된다
+        if info is not None and self._cached is not None:
+            return {**self._cached, "job": info, "last_error": None}
         return {**self.snapshot(), "job": None, "last_error": self.job_error}
 
     # ------------------------------------------------------------------ 상태
