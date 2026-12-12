@@ -29,7 +29,9 @@ from pydantic import BaseModel, Field
 from .drafts import KINDS, Drafter, NotApproved, Outbox, refusal_reason
 from .guards import guard_change
 from .interpret import MessageInterpreter
-from .pipeline import ALERT, PENDING, RECORD, SILENCE, Outcome, draft_outcome, guardian_conflict, ledger_outcome
+from . import rules
+from .pipeline import (ALERT, PENDING, RECORD, SILENCE, Outcome, draft_outcome, guardian_conflict,
+                       hold_other_guardian_pickup, ledger_outcome)
 from .store import ITEMS, STATUSES, EvidenceError, Store
 
 ANALYST_NAME = "correction-analyst"
@@ -90,6 +92,7 @@ MAIN_PROMPT = """너는 Margin이다. 어린이집 만 2세반 담임 선생님 
 6. update_ledger 결과에 guard가 있으면 코드가 보류시킨 것이다.
    - med_unsigned_held: 보낸 보호자에게 draft_message(kind="의뢰서_요청")
    - allergy_unverified_held: 조리실에 draft_message(kind="원재료_확인")
+   - result가 held_other_guardian이면 다른 아이 보호자의 하원 요청이다. 코드가 확인 초안까지 만들었으니 더 하지 않는다.
 7. 초안이 만들어지면(result=drafted) send_message(draft_id)를 하나씩 부른다. 선생님 승인 전에는 실행되지 않는다.
    skipped_refused_before면 선생님이 이미 거절한 건이니 다시 묻지 않는다.
    update_ledger 결과에 refused_before가 있으면 그 초안은 만들지 않는다 (코드가 이미 '다시 묻지 않음'을 기록했다).
@@ -197,6 +200,12 @@ def make_agent_tools(store: Store, session: Session, interpreter: MessageInterpr
             cid = store.child_id(child)
         except KeyError as e:
             return _j({"result": "error", "error": str(e)})
+        if item == "하원" and rules.other_childs_guardian(store, session.contact, cid):
+            outs = hold_other_guardian_pickup(store, drafter, ev, session.contact, cid, date, status)
+            session.outcomes.extend(outs)
+            return _j({"result": "held_other_guardian", "ledger_id": outs[0].ledger_id, "guard": outs[0].reason_code,
+                       "cascade": cascade, "instruction": "보낸 사람은 이 아이의 등록 보호자가 아니다. 코드가 보류하고 "
+                       "등록 보호자 확인 초안까지 만들었다. 이 건은 더 쓰거나 초안을 만들지 않는다."})
         existing = store.read_ledger(child=cid, date=date, item=item)
         existing = next((r for r in existing if r["key"] == key), None)
         if deadline is None and existing:

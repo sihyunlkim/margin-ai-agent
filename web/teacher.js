@@ -124,6 +124,14 @@ function cardFor(o, l) {
       c.body = "보호자가 확인해 줄 때까지 아이를 보내지 않아요.";
       c.quote = `${d.sender || l.event.sender}: “${d.quote || l.text}”`;
       break;
+    case "pickup_other_guardian_held":
+      Object.assign(c, { ico: "warn", ch: "?", title: `${kid} 하원 · ${kid} 보호자 확인이 필요해요` });
+      c.body = `${d.from || ""} 말만으로는 아이를 보내지 않아요.`;
+      break;
+    case "pickup_reply_unclear":
+      Object.assign(c, { ico: "warn", ch: "?", title: `${kid} 하원 · 답이 분명하지 않아요` });
+      c.body = "확인될 때까지 아이를 보내지 않아요. 한 번 더 물어볼게요.";
+      break;
     case "pickup_confirmed_by_guardian":
       Object.assign(c, { ico: "pick", ch: "하", title: `${kid} 하원 · 보내도 돼요` });
       c.body = afterColon(reason).replace(/ — .*$/, "");

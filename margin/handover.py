@@ -76,6 +76,11 @@ def meetings(store: Store, date: str) -> list[Meeting]:
     return out
 
 
+def unfinished(store: Store, row: dict, now: str) -> Meeting | None:
+    """이 장부 줄이 아직 끝나지 않은 교사회의면 그 회의."""
+    return next((m for m in meetings(store, row["date"]) if m.ledger_id == row["id"] and now < m.end), None)
+
+
 def meeting_at(store: Store, ts: str) -> Meeting | None:
     return next((m for m in meetings(store, ts[:10]) if m.active(ts)), None)
 

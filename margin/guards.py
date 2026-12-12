@@ -5,6 +5,8 @@
 | 알레르기를 추측하지 않는다         | guard_change: 음식 해석이 '불확실'이면 "확인하지 못했습니다" + 보류 |
 | 거절한 건을 다시 묻지 않는다       | drafts.Drafter.draft: 같은 건 거절 기록이 있으면 초안을 만들지 않음 |
 | 서명된 의뢰서 없이 투약을 확정하지 않는다 | guard_change: 서명된 투약의뢰서가 없으면 보류 |
+| 다른 아이 보호자 말로 하원을 바꾸지 않는다 | pipeline.hold_other_guardian_pickup: 보류 + 등록 보호자 확인 |
+| 조건부 답으로 아이를 보내지 않는다 | rules.pickup_reply: 조건·되물음이면 보류한 채 다시 확인 |
 | 이미 보낸 취소를 조용히 되살리지 않는다 | store.update_ledger: reconfirm_required |
 
 에이전트(LLM)가 무엇을 요청하든 장부에 쓰기 직전에 이 검사를 지난다.
