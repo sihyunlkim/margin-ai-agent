@@ -5,7 +5,57 @@
 만 2세반 담임 선생님을 위한 에이전트. 들어오는 메시지마다 딱 하나만 묻는다: **"이 메시지 때문에 장부가 바뀌나?"**
 바뀌면 알리고, 안 바뀌면 침묵한다. 모든 침묵에는 이유가 기록된다.
 
-LangChain KR Deep Agents 해커톤 제출작. **모든 데이터는 합성 데이터, 가명이다.**
+LangChain KR Deep Agents 해커톤 제출작 (팀 김션). **모든 데이터는 합성 데이터, 가명이다.**
+
+## 빠른 시작 (API 키 없이 5분)
+
+준비물: Python 3.11 이상, git. 제출 시점 코드는 태그 `v1.0-submission`으로 고정되어 있다.
+
+```bash
+git clone https://github.com/sihyunlkim/margin-ai-agent.git
+cd margin-ai-agent
+git checkout v1.0-submission          # 제출 시점 그대로 보기 (생략하면 최신 main)
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+
+python replay.py --quiet              # 예제 데이터(data/) 사흘치 재생 → 알림 45 · 기록 32 · 침묵 19 · 기준선 4 (이벤트 69개)
+python web.py --open                  # 웹 데모 http://127.0.0.1:8000 (공책) · /teacher (선생님 폰) · /split (나란히 보기)
+python -m pytest                      # 223개 통과 + live 3개 건너뜀
+```
+
+여기까지는 API 키가 필요 없다 (오프라인 정책 모델이 같은 Deep Agent 그래프를 돌린다).
+
+### API 키가 필요한 것과 필요 없는 것
+
+| 명령 | 키 | 하는 일 |
+| --- | --- | --- |
+| `python replay.py`, `python replay.py --quiet`, `--agent none` | 필요 없음 | 예제 데이터 사흘치 재생 (녹화본 + 오프라인 정책 모델) |
+| `python web.py --open` | 필요 없음 | 웹 데모 세 화면 |
+| `python -m pytest` | 필요 없음 | 223개 통과. live 3개는 키가 없으면 건너뜀 |
+| `python replay.py --agent live`, `python web.py --agent live` | `ANTHROPIC_API_KEY` | Claude가 실제로 판단 |
+| `--inject "<발신자>: <본문>"`로 녹화본에 없는 새 문장 넣기 | `ANTHROPIC_API_KEY` | 새 문장 해석에 Claude 호출 (키가 없으면 `대기`로 남음) |
+| `python bench.py` | `ANTHROPIC_API_KEY` | live 지연 측정과 판단 비교 |
+| `python -m pytest -m live` | `ANTHROPIC_API_KEY` | 실제 Claude 테스트 3개 |
+| LangSmith 추적 (위 live 명령과 함께) | `LANGSMITH_API_KEY` (선택) | 이벤트마다 실행 기록 |
+
+### `.env`로 키 넣기
+
+```bash
+cp .env.example .env     # 그리고 .env 를 열어 값을 채운다
+```
+
+```dotenv
+ANTHROPIC_API_KEY=sk-ant-...
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=lsv2_...
+LANGSMITH_PROJECT=margin
+```
+
+`replay.py`, `web.py`, `bench.py`는 시작할 때 프로젝트 폴더의 `.env`를 자동으로 읽는다 (`margin/envfile.py`, 셸에 이미 있는 값이 우선). `.env`는 `.gitignore`에 있어 GitHub에 올라가지 않는다.
+그 뒤로는 `python replay.py --agent live`, `python web.py --agent live --open`처럼 그대로 실행하면 된다.
+`pytest`는 `.env`를 읽지 않는다 (키가 있으면 live 테스트가 돌아 비용이 들기 때문). live 테스트는 `set -a; source .env; set +a` 후 `python -m pytest -m live`.
+
+예제 데이터는 `data/` 세 파일이다: `reference.json`(아이·보호자·연락처·알레르기 기준 정보), `events.jsonl`(12/13~12/16 메시지·의뢰서·선생님 결정 69개), `interpretations.json`(메시지 해석 녹화본). 더 자세한 옵션은 아래 [실행](#실행)과 [웹 데모](#웹-데모-권장).
 
 ## 구성 (2단계: Deep Agent · 3단계: 동작 고정 + LangSmith)
 
@@ -97,7 +147,7 @@ live 모드에서 판단은 백그라운드에서 돌고, 화면에는 지금 �
 ```bash
 pip install -e ".[dev]"
 
-python replay.py                 # 12/13(연결 전 이력) ~ 12/16, 이벤트 62개. 오프라인 정책 모델 (API 키 불필요)
+python replay.py                 # 12/13(연결 전 이력) ~ 12/16, 이벤트 69개. 오프라인 정책 모델 (API 키 불필요)
 python replay.py --quiet         # 알림만
 python replay.py --agent none    # 에이전트 없이 1단계 코드 경로만 (연쇄 없음)
 python replay.py --db margin.db  # 장부를 파일로 남겨 sqlite3로 열어보기
@@ -110,7 +160,7 @@ export LANGSMITH_TRACING=true LANGSMITH_API_KEY=... LANGSMITH_PROJECT=margin   #
 python replay.py --agent live
 python replay.py --agent live --inject "010-0000-1104: 오늘 도윤이 할머니가 데리러 가요" --at 2026-12-14T10:30
 
-python -m pytest                 # 224개 (221 통과 + live 3개 건너뜀), API 키 없이 돈다. live 3개는 키가 있을 때만
+python -m pytest                 # 226개 (223 통과 + live 3개 건너뜀), API 키 없이 돈다. live 3개는 키가 있을 때만
 python -m pytest -m live         # 실제 Claude 테스트만 (MARGIN_MODELS=opus 로 전부 Opus 배치도)
 python bench.py                  # live 지연 측정 + 오프라인 기준과 결정 비교 (도윤 장면까지)
 python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비교)
@@ -261,7 +311,7 @@ LLM이 쓴 이유에는 `sent_snapshots id 1, ledger_id 4`, `근거: e10` 같은
 
 | 고정한 것 | 테스트 |
 | --- | --- |
-| 리플레이 전체 결정 (이벤트별 알림·침묵·기록, 이유 코드) | `test_replay_matches_golden` (`tests/golden/replay_decisions.json`), `test_replay_counts` (알림 38, 침묵 19, 기록 24, 기준선 4) |
+| 리플레이 전체 결정 (이벤트별 알림·침묵·기록, 이유 코드) | `test_replay_matches_golden` (`tests/golden/replay_decisions.json`), `test_replay_counts` (알림 45, 침묵 19, 기록 32, 기준선 4) |
 | 침묵 종류별 이벤트 (관계자 아님, 장부 변화 없음, 중복, 인사, 다시 묻지 않음, 시각 경과) | `test_every_silence_kind_is_kept` |
 | 기준선: 연결 전 알림 없음, 연결 시 아침 요약 **한 건** | `test_baseline_history_never_alerts`, `test_morning_summary_is_one_alert` |
 | 연쇄: 결석 번복 → 대체식 재준비 확인 + 투약 되살림 | `test_reversal_cascade_is_locked` |
@@ -321,6 +371,27 @@ LLM이 쓴 이유에는 `sent_snapshots id 1, ledger_id 4`, `근거: e10` 같은
 ### 해석 녹화본
 
 메시지를 장부 변경으로 바꾸는 '해석'은 `interpret_message`(Claude 구조화 출력)의 일이다. 기본 리플레이는 재현성을 위해 `data/interpretations.json`(카세트)을 먼저 쓰고, 녹화본에 없는 메시지만 Claude를 부른다. 해석 결과는 `interpretations` 테이블에 남고, 코드 가드는 확실도를 여기서 읽는다. 투약의뢰서는 정형 양식이라 코드가 직접 읽는다.
+
+## 기존 자산과 새로 구현한 범위
+
+저장소는 해커톤 기간(2026-12-11 첫 커밋)에 처음부터 만들었다. 팀이 이전에 만든 코드나 데이터는 쓰지 않았다.
+
+| 구분 | 내용 |
+| --- | --- |
+| 가져다 쓴 것 (외부 라이브러리·서비스) | LangChain Deep Agents `create_deep_agent`와 기본 제공 기능(`write_todos`, `task` 서브에이전트 호출, `interrupt_on` 승인 대기, 프롬프트 캐싱 미들웨어), LangGraph 체크포인터, `langchain-anthropic`(Claude Sonnet 5.5 / Opus 5.5 / Haiku 5.5), LangSmith 추적, Pydantic, Python 표준 라이브러리(`sqlite3`, `http.server`) |
+| 새로 구현한 것 | 아이별 SQLite 장부와 변경 이력·결정 기록·보낸 스냅샷(`store.py`), 관계자·중복·기준선 코드 필터와 결정론적 규칙(`pipeline.py`, `rules.py`), 메인 에이전트 프롬프트·도구 7종·정정 분석가 서브에이전트와 누락 보정(`agent.py`, `tools.py`), 구조화 해석(`interpret.py`), 초안·투약보고서 고정 양식·초안 검사(`drafts.py`), 하지 않는 일 코드 가드(`guards.py`), 교사회의 인수인계(`handover.py`), 알림 때 설정(`prefs.py`), 쉬운 한국어 변환(`plain.py`), `.env` 읽기(`envfile.py`), LangSmith 이벤트별 추적(`tracing.py`), 오프라인 정책 모델(`offline.py`), 웹 데모 세 화면(`web.py`, `web/`), 리플레이·벤치 CLI, 테스트 17개 파일 |
+| 새로 만든 데이터 | 합성 기준 정보·사흘치 이벤트 69개·해석 녹화본(`data/`), 리플레이 결정 기준 파일(`tests/golden/replay_decisions.json`) |
+
+### Deep Agents가 수행하는 단계
+
+코드 필터를 통과한 관계자 메시지 하나마다 메인 에이전트가 다음 순서로 일한다 (LangSmith `margin-agent:<event_id>` 구간에 같은 순서로 남는다).
+
+1. `write_todos`로 처리 계획을 세운다.
+2. `interpret_message`로 메시지를 {아이, 항목, 변경, 확실도, 원문 인용}으로 해석한다.
+3. `update_ledger`로 장부에 반영한다. 바뀐 것이 없으면 여기서 침묵하고 이유를 남긴다.
+4. 출석이 바뀌었거나 번복이면 `task`로 정정 분석가를 부른다. 분석가는 `read_ledger`, `search_decisions`, `read_message`로 그날 장부·이전 결정·보낸 기록·원문을 읽고 결정별 취소·되살림·재확인·유지를 권고한다.
+5. 권고대로 `update_ledger`(연쇄)를 하고 `draft_message`로 초안을 쓴다.
+6. `send_message`는 `interrupt_on`에서 멈추고, 선생님의 승인·거절 이벤트로 같은 실행이 이어진다.
 
 ## 알려진 한계
 

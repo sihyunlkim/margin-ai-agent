@@ -24,6 +24,7 @@ from collections import Counter
 from langchain_core.callbacks import BaseCallbackHandler
 
 from margin import Store
+from margin.envfile import load_env
 from replay import DATA, load_events, make_pipeline
 
 KEY = ("action", "reason_code", "child_id", "item")
@@ -93,6 +94,7 @@ def doyun_checks(store: Store) -> list[tuple[str, bool]]:
 
 
 def main(argv=None):
+    load_env()  # 프로젝트 폴더의 .env (있으면)
     p = argparse.ArgumentParser(description="live 지연 측정 + 회귀 검사")
     p.add_argument("--models", choices=["fast", "opus"], default=None, help="모델 배치 (기본: MARGIN_MODELS 또는 fast)")
     p.add_argument("--until", default="e10b", help="이 이벤트까지 (기본 e10b: 도윤 결석 번복 장면)")
