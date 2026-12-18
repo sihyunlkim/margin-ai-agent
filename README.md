@@ -377,7 +377,7 @@ LLM이 쓴 이유에는 `sent_snapshots id 1, ledger_id 4`, `근거: e10` 같은
 | 구분 | 내용 |
 | --- | --- |
 | 가져다 쓴 것 (외부 라이브러리·서비스) | LangChain Deep Agents `create_deep_agent`와 기본 제공 기능(`write_todos`, `task` 서브에이전트 호출, `interrupt_on` 승인 대기, 프롬프트 캐싱 미들웨어), LangGraph 체크포인터, `langchain-anthropic`(Claude Sonnet 5.5 / Opus 5.5 / Haiku 5.5), LangSmith 추적, Pydantic, Python 표준 라이브러리(`sqlite3`, `http.server`) |
-| 새로 구현한 것 | 아이별 SQLite 장부와 변경 이력·결정 기록·보낸 스냅샷(`store.py`), 관계자·중복·기준선 코드 필터와 결정론적 규칙(`pipeline.py`, `rules.py`), 메인 에이전트 프롬프트·도구 7종·정정 분석가 서브에이전트와 누락 보정(`agent.py`, `tools.py`), 구조화 해석(`interpret.py`), 초안·투약보고서 고정 양식·초안 검사(`drafts.py`), 하지 않는 일 코드 가드(`guards.py`), 교사회의 인수인계(`handover.py`), 알림 때 설정(`prefs.py`), 쉬운 한국어 변환(`plain.py`), `.env` 읽기(`envfile.py`), LangSmith 이벤트별 추적(`tracing.py`), 오프라인 정책 모델(`offline.py`), 웹 데모 세 화면(`web.py`, `web/`), 리플레이·벤치 CLI, 테스트 16개 파일 |
+| 새로 구현한 것 | 아이별 SQLite 장부와 변경 이력·결정 기록·보낸 스냅샷(`store.py`), 관계자·중복·기준선 코드 필터와 결정론적 규칙(`pipeline.py`, `rules.py`), 메인 에이전트 프롬프트·도구 7종·정정 분석가 서브에이전트와 누락 보정(`agent.py`, `tools.py`), 구조화 해석(`interpret.py`), 초안·투약보고서 고정 양식·초안 검사(`drafts.py`), 하지 않는 일 코드 가드(`guards.py`), 교사회의 인수인계(`handover.py`), 알림 때 설정(`prefs.py`), 쉬운 한국어 변환(`plain.py`), `.env` 읽기(`envfile.py`), LangSmith 이벤트별 추적(`tracing.py`), 오프라인 정책 모델(`offline.py`), 웹 데모 세 화면(`web.py`, `web/`), 리플레이·벤치 CLI, 테스트 17개 파일 |
 | 새로 만든 데이터 | 합성 기준 정보·사흘치 이벤트 69개·해석 녹화본(`data/`), 리플레이 결정 기준 파일(`tests/golden/replay_decisions.json`) |
 
 ### Deep Agents가 수행하는 단계
