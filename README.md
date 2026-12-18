@@ -7,6 +7,8 @@
 
 LangChain KR Deep Agents 해커톤 제출작 (팀 김션). **모든 데이터는 합성 데이터, 가명이다.**
 
+유저 플로우 (Before 0번, After 1~18번): [FigJam 유저 플로우 v3](https://www.figma.com/board/xgSWV6Zh8JKkyU4hme3PaS)
+
 ## 빠른 시작 (API 키 없이 5분)
 
 준비물: Python 3.11 이상, git. 제출 시점 코드는 태그 `v1.0-submission`으로 고정되어 있다.
