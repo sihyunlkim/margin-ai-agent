@@ -40,15 +40,20 @@ def make_tools(store: Store) -> Tools:
                 "before": res["before"]}
 
     def search_decisions(child: str | None = None, since: str | None = None, item: str | None = None) -> dict:
-        """이전 결정(알림·침묵·보류 기록)과 장부 변경 이력, 보낸 스냅샷을 찾는다. 읽기 전용."""
+        """이전 결정(알림·침묵·보류 기록)과 장부 변경 이력, 보낸 스냅샷, 초안(승인·거절 기록)을 찾는다. 읽기 전용."""
         decisions = store.decisions(child=child, since=since, item=item)
         rows = store.read_ledger(child=child, item=item)
         if since:
             rows = [r for r in rows if r["date"] >= since[:10]]
         history = {r["id"]: store.ledger_history(r["id"]) for r in rows}
-        snaps = [dict(s) for s in store.conn.execute(
-            "SELECT * FROM sent_snapshots WHERE (? IS NULL OR sent_at>=?) ORDER BY id", (since, since))]
-        return {"decisions": decisions, "ledger_rows": rows, "ledger_history": history, "sent_snapshots": snaps}
+        row_ids = {r["id"] for r in rows}
+        cid = store.child_id(child) if child else None
+        name = (store.child(cid) or {}).get("name", "") if cid else ""
+        snaps = [s for s in store.sent_snapshots(since)
+                 if child is None or s["ledger_id"] in row_ids or (name and name in s["recipient"])]
+        drafts = [d for d in store.drafts() if cid is None or d["child_id"] == cid]
+        return {"decisions": decisions, "ledger_rows": rows, "ledger_history": history, "sent_snapshots": snaps,
+                "drafts": drafts}
 
     def read_message(event_id: str) -> dict:
         """원문 이벤트(채널, 보낸 사람, 시각, 본문)를 그대로 돌려준다."""

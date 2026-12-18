@@ -87,7 +87,12 @@
      "contact_id": "g-c04-dad"
     }
    ],
-   "allergies": []
+   "allergies": [
+    {
+     "allergen": "우유",
+     "note": ""
+    }
+   ]
   },
   {
    "id": "c05",
@@ -180,6 +185,14 @@
     {
      "allergen": "땅콩",
      "note": "아나필락시스 이력, 에피펜 보관"
+    }
+   ],
+   "regular_meds": [
+    {
+     "medicine": "에피펜",
+     "dose": "0.15mg",
+     "time": "응급 시",
+     "note": "교실 약장 보관, 서명된 의뢰서 받음"
     }
    ]
   },

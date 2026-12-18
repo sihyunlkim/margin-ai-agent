@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Margin · 선생님 폰과 Margin의 공책</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+  /* 영상용 한 화면: 왼쪽은 선생님이 보는 폰, 오른쪽은 Margin이 읽고 판단한 공책. 둘은 같은 장부를 본다. */
+  :root { --ink: #1c1c1e; --paper: #f2f2f7; --highlight: #ffcc00; --pencil: rgba(60,60,67,.42); --edge: #e5e5ea; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; color: var(--ink);
+    background: var(--paper);
+    display: grid; grid-template-columns: 500px 1fr; grid-template-rows: auto 1fr; height: 100vh; overflow: hidden;
+  }
+  .score { grid-column: 1 / -1; display: grid; grid-template-columns: 500px 1fr; align-items: end; padding: 18px 28px 10px; }
+  .side { display: flex; align-items: baseline; gap: 12px; }
+  .side .n { font-family: -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif; font-weight: 800; letter-spacing: -0.03em; font-size: 58px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .side .t { font-size: 16px; color: rgba(60,60,67,.68); font-weight: 500; line-height: 1.35; }
+  .side .t b { color: var(--ink); font-weight: 800; }
+  .phone-side .n { position: relative; z-index: 0; }
+  .phone-side .n::after { content: ""; position: absolute; left: -4px; right: -4px; bottom: 6px; height: 16px; background: var(--highlight); z-index: -1; border-radius: 3px; }
+  .note-side { padding-left: 8px; gap: 28px; }
+  .note-side .grp { display: flex; align-items: baseline; gap: 10px; }
+  .note-side .quiet .n { color: var(--pencil); }
+  .phone-wrap { display: grid; place-items: center; padding: 0 0 18px 20px; min-height: 0; }
+  /* 휴대폰 틀 (특정 제품이 아닌 일반적인 모양) */
+  .phone {
+    width: 412px; height: 868px; max-height: calc(100vh - 120px); aspect-ratio: 412 / 868;
+    border-radius: 62px; padding: 11px; background: linear-gradient(145deg, #2b2f38, #0d0f14);
+    box-shadow: 0 0 0 2px #4a4f5c inset, 0 40px 80px -30px rgba(0, 0, 0, .35);
+    position: relative;
+  }
+  .phone::before, .phone::after { content: ""; position: absolute; width: 4px; border-radius: 2px; background: #2b2f38; left: -4px; }
+  .phone::before { top: 170px; height: 60px; } .phone::after { top: 250px; height: 60px; }
+  .phone iframe { width: 100%; height: 100%; border: 0; border-radius: 52px; background: #f2f2f7; display: block; }
+  .note-wrap { min-width: 0; min-height: 0; padding: 0 20px 18px 8px; }
+  .note-frame { width: 100%; height: 100%; border-radius: 18px; overflow: hidden; border: 0; box-shadow: 0 30px 60px -34px rgba(0, 0, 0, .3); background: #f2f2f7; position: relative; }
+  .note-frame iframe { border: 0; width: calc(100% / var(--s)); height: calc(100% / var(--s)); transform: scale(var(--s)); transform-origin: 0 0; display: block; }
+  .vs { font-size: 13px; color: var(--pencil); margin-bottom: 4px; }
+  .vs.prefs { color: #007aff; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="score">
+    <div class="side phone-side"><span class="n" id="nAlerts">0</span><span class="t"><b>선생님 폰에 간 알림</b><br><span class="vs" id="nDecide">지금 결정할 일 0건</span><br><span class="vs prefs" id="nPrefs"></span></span></div>
+    <div class="side note-side">
+      <span class="grp"><span class="n" id="nMsgs">0</span><span class="t"><b>Margin이 읽은 메시지</b><br>카톡·문자·키즈노트·통화</span></span>
+      <span class="grp quiet"><span class="n" id="nQuiet">0</span><span class="t"><b>조용히 넘긴 메시지</b><br>넘긴 이유는 모두 기록</span></span>
+    </div>
+  </div>
+  <div class="phone-wrap"><div class="phone"><iframe src="/teacher?frame=1" title="선생님 폰 화면"></iframe></div></div>
+  <div class="note-wrap"><div class="note-frame" style="--s: .78"><iframe src="/?embed=1" title="Margin의 공책"></iframe></div></div>
+<script>
+  // 위의 숫자: 시작부터 지금까지 (공책·폰과 같은 서버 상태)
+  const isMsg = (l) => l.event.type === "message" || l.event.type === "med_form";
+  let build = null;
+  async function tick() {
+    try {
+      const s = await (await fetch("/api/state")).json();
+      if (build && s.build !== build) location.reload();   // 서버가 새 버전으로 다시 켜짐
+      build = s.build;
+      const msgs = s.log.filter(isMsg);
+      const quiet = msgs.filter((l) => l.outcomes.every((o) => o.action === "silence" || o.action === "baseline"));
+      // 폰 알림 수: 이벤트마다 묶어서 (한 메시지의 연쇄는 한 알림 안에), 결정 카드는 따로
+      // 선생님 설정으로 미룬 알림(모아 보기)·기록만 한 알림은 세지 않는다. 모아 보기는 한 번으로 센다
+      const held = (o) => o.details && o.details.route && ["digest", "log"].includes(o.details.route.mode);
+      const alerts = s.log.filter((l) => l.outcomes.some((o) => o.action === "alert" && o.reason_code !== "awaiting_approval" && o.reason_code !== "handover_memo_drafted" && !held(o))).length;
+      const p = s.prefs || {};
+      const on = p.med_pickup !== "now" || p.low !== "now" || p.class_time;
+      document.getElementById("nPrefs").textContent = on ? `내 설정: ${[p.class_time ? `수업 ${p.class_time.start}~${p.class_time.end} 급한 일만` : "", p.med_pickup === "hourly" ? "투약·하원 1시간마다" : "", p.low === "log" ? "대체식·공지 기록만" : p.low === "lunch" ? "대체식·공지 12:30" : p.low === "pickup" ? "대체식·공지 15:30" : ""].filter(Boolean).join(" · ")}` : "내 설정: 모두 바로";
+      document.getElementById("nAlerts").textContent = alerts;
+      document.getElementById("nMsgs").textContent = msgs.length;
+      document.getElementById("nQuiet").textContent = quiet.length;
+      document.getElementById("nDecide").textContent = `지금 결정할 일 ${s.drafts.filter((d) => d.status === "초안").length}건`;
+    } catch {}
+    setTimeout(tick, 1000);
+  }
+  tick();
+  // 안쪽 화면이 알림으로 스크롤할 때 이 바깥 화면까지 밀려 올라가지 않게
+  const pin = () => { if (scrollX || scrollY) scrollTo(0, 0); document.querySelectorAll(".note-frame, .phone").forEach((el) => { el.scrollTop = 0; el.scrollLeft = 0; }); };
+  addEventListener("scroll", pin, true);
+</script>
+</body>
+</html>
