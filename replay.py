@@ -24,6 +24,7 @@ from collections import Counter
 from pathlib import Path
 
 from margin import MessageInterpreter, Pipeline, Store
+from margin.envfile import load_env
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data"
@@ -127,6 +128,7 @@ def _run(pipe, store, events, out, quiet):
 
 
 def main(argv=None):
+    load_env()  # 프로젝트 폴더의 .env (있으면)
     p = argparse.ArgumentParser(description="Margin 리플레이")
     p.add_argument("--events", default=DATA / "events.jsonl")
     p.add_argument("--reference", default=DATA / "reference.json")

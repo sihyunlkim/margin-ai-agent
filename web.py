@@ -30,6 +30,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 
 from margin import Store, models, tracing
 from margin.store import STATUSES
+from margin.envfile import load_env
 from replay import DATA, load_events, make_pipeline, parse_inject
 
 ROOT = Path(__file__).parent
@@ -792,6 +793,7 @@ class QuietServer(ThreadingHTTPServer):
 
 
 def main(argv=None):
+    load_env()  # 프로젝트 폴더의 .env (있으면)
     p = argparse.ArgumentParser(description="Margin 웹 데모")
     p.add_argument("--agent", choices=["offline", "live", "none"], default="offline")
     p.add_argument("--decisions", choices=["script", "manual"], default="script",
