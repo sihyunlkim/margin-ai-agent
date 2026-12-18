@@ -110,7 +110,7 @@ export LANGSMITH_TRACING=true LANGSMITH_API_KEY=... LANGSMITH_PROJECT=margin   #
 python replay.py --agent live
 python replay.py --agent live --inject "010-0000-1104: 오늘 도윤이 할머니가 데리러 가요" --at 2026-12-14T10:30
 
-python -m pytest                 # 115개, API 키 없이 돈다. live 3개는 키가 있을 때만
+python -m pytest                 # 224개 (221 통과 + live 3개 건너뜀), API 키 없이 돈다. live 3개는 키가 있을 때만
 python -m pytest -m live         # 실제 Claude 테스트만 (MARGIN_MODELS=opus 로 전부 Opus 배치도)
 python bench.py                  # live 지연 측정 + 오프라인 기준과 결정 비교 (도윤 장면까지)
 python bench.py --models opus    # 같은 측정을 전부 Opus로 (전후 비교)
@@ -233,6 +233,19 @@ python replay.py --agent live            # 첫 줄에 "LangSmith 추적 켜짐 �
 한 번의 리플레이는 같은 `thread_id`로 묶여 Threads 화면에서 사흘 흐름으로 이어 볼 수 있다.
 승인 대기 후 재개(선생님 결정 이벤트)는 그 결정 이벤트의 추적 아래에 붙는다. CLI가 끝날 때 남은 추적을 flush한다.
 추적이 켜져 있어도 판단 결과는 SQLite `decisions` 테이블에도 그대로 남는다. 구현: `margin/tracing.py`, 테스트: `test_langsmith_traces_each_event_including_code_silences`.
+
+### 핵심 실행 기록 (공개 링크)
+
+같은 live 리플레이 한 번(2026-12-12 11:33~11:35 KST, `python replay.py --agent live`)에서 고른 6건이다. 로그인 없이 열린다.
+
+| 사례 | 이벤트 | 결과 | LangSmith |
+| --- | --- | --- | --- |
+| 행동: 결석 번복 연쇄 | e10 "늦게라도 갈게요. 11시쯤 도착할 것 같아요." | 출석 결석→지각, 대체식·투약 연쇄(정정 분석가 서브에이전트), 조리실 재준비 초안 승인 대기 | [margin:message:e10](https://smith.langchain.com/public/27358673-5055-4334-8159-e97454b019bd/r) |
+| 침묵: 이미 결석 | e07 키즈노트로 온 같은 결석 연락 | `already_absent` (Claude를 부르지 않음) | [margin:message:e07](https://smith.langchain.com/public/f55921bb-b7f6-4d6c-aa73-4d1b647dfbf3/r) |
+| 침묵: 중복 | e08 같은 메시지 재전송 | `duplicate_message` | [margin:message:e08](https://smith.langchain.com/public/bec8a104-c2c4-4a38-8d0e-2a8f6183fc3c/r) |
+| 침묵: 장부 그대로 | e21 이미 적힌 할머니 하원을 다시 알림 | `ledger_unchanged` | [margin:message:e21](https://smith.langchain.com/public/7e983ed3-f313-40dc-864e-73d87f1924d4/r) |
+| 승인 거절 | e33b 선생님이 의뢰서 요청 초안 거절 | `teacher_refused` (보내지 않음) | [margin:teacher_decision:e33b](https://smith.langchain.com/public/530794c6-fc93-49ce-97fe-a3068ffcb32e/r) |
+| 보류 + 다시 묻지 않음 | e35a 서명 없는 카톡 투약 요청 | `med_unsigned_held` + `refused_before` | [margin:message:e35a](https://smith.langchain.com/public/781eaee1-fa2b-47c5-90ee-0fa420141459/r) |
 
 ## 선생님 화면에는 쉬운 한국어만
 
