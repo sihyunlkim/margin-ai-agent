@@ -238,6 +238,8 @@ python replay.py --agent live            # 첫 줄에 "LangSmith 추적 켜짐 �
 
 같은 live 리플레이 한 번(2026-12-12 11:33~11:35 KST, `python replay.py --agent live`)에서 고른 6건이다. 로그인 없이 열린다.
 
+LangSmith 기본 보관 기간(14일) 때문에 이 링크는 2026-12-26쯤 열리지 않을 수 있다. 그때는 위 [추적 (LangSmith)](#추적-langsmith)의 환경 변수로 `python replay.py --agent live`를 돌리면 같은 이름(`margin:<type>:<event_id>`)의 실행이 다시 남는다. 같은 판단은 키 없이 `python replay.py`와 `tests/golden/replay_decisions.json`으로도 확인할 수 있다.
+
 | 사례 | 이벤트 | 결과 | LangSmith |
 | --- | --- | --- | --- |
 | 행동: 결석 번복 연쇄 | e10 "늦게라도 갈게요. 11시쯤 도착할 것 같아요." | 출석 결석→지각, 대체식·투약 연쇄(정정 분석가 서브에이전트), 조리실 재준비 초안 승인 대기 | [margin:message:e10](https://smith.langchain.com/public/27358673-5055-4334-8159-e97454b019bd/r) |
